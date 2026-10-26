@@ -18,6 +18,7 @@ window.App = (function () {
   }
   function render(force) {
     const st = S.get(), dark = st.theme === 'dark';
+    screen.classList.toggle('app', !!st.session);
     if (!st.session) {
       const key = 'login|' + sel + signing + dark;
       if (last.key === key && !force) return;
@@ -89,6 +90,7 @@ window.App = (function () {
     openSheet(`<h2>${I('settings', 21)}Settings</h2><p class="lead">Twinergy v1.0.0</p>
       <div class="srow"><span>Dark mode<small>Easier on the eyes at night</small></span><button class="sw ${dark ? 'on' : ''}" data-act="theme" role="switch" aria-checked="${dark}" aria-label="Dark mode"></button></div>
       <div class="srow"><span>Data source<small>${{ demo: 'Demo stream (simulated Wi-Fi polls)', http: 'HTTP endpoint', ws: 'WebSocket', off: 'Paused' }[m]}</small></span>${st.session && st.session.role === 'admin' ? `<button class="btn ghost sm" data-act="to-sim">Configure</button>` : ''}</div>
+      ${installEv ? `<div class="srow"><span>Install app<small>Open Twinergy in its own window and use it offline</small></span><button class="btn ghost sm" data-act="install">Install</button></div>` : ''}
       <div class="srow"><span>Reset demo data<small>Clears alerts and restarts the stream</small></span><button class="btn danger sm" data-act="reset">Reset</button></div>
       <p class="note" style="margin-top:14px">Made with care for Thapar Institute.</p>`);
   }
@@ -130,15 +132,26 @@ window.App = (function () {
     else if (act === 'report') { reportSel = el.dataset.id; last.body = ''; render(); downloadReport(reportSel); }
     else if (act === 'qa') sheetFor(el.dataset.q);
     else if (act === 'settings') settingsSheet();
+    else if (act === 'install') { if (installEv) { installEv.prompt(); installEv = null; closeSheet(); } }
     else if (act === 'to-sim') { closeSheet(); window.Wifi.open('live'); setTab('wifi'); }
     else if (act === 'reset') { S.reset(); seen = new Set(); window.Live.start(S.get().settings.mode === 'off' ? 'demo' : S.get().settings.mode === 'demo' ? 'demo' : 'demo'); last.body = ''; last.hdr = ''; last.tabs = ''; render(); closeSheet(); toast('Demo data reset'); }
   });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') closeSheet();
+    if (e.metaKey || e.ctrlKey || e.altKey || /input|textarea|select/i.test(e.target.tagName)) return;
+    const st = S.get(); if (!st.session || st.session.role !== 'admin') return;
+    const t = ['overview', 'wifi', 'academic', 'alerts', 'reports'][+e.key - 1];
+    if (t) { if (t !== st.tab) setTab(t); closeSheet(); }
+  });
+  let installEv = null;
+  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEv = e; });
+  window.addEventListener('appinstalled', () => { installEv = null; toast('Twinergy installed'); closeSheet(); });
 
   S.sub(kind => { if (kind === 'alerts' || kind === 'rooms' || kind === 'state') { if (kind === 'state') return; render(); } });
 
   /* ---------- boot ---------- */
   applyTheme(); render();
+  if (/[?&]open=wifi/.test(location.search) && S.get().session && S.get().session.role === 'admin') setTab('wifi');
   const s = S.get().settings;
   if (s.mode === 'off') window.Live.start('off');
   else if ((s.mode === 'http' || s.mode === 'ws') && s.url) window.Live.start(s.mode, { url: s.url, pollSec: s.pollSec });

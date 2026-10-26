@@ -40,8 +40,8 @@ window.V = (function () {
   }
   function tabs(active) {
     const p = S.q.pending().length;
-    const list = [['overview', 'Overview'], ['wifi', 'Wi-Fi'], ['academic', 'Academic'], ['alerts', 'Alerts' + (p ? ` (${p})` : '')], ['reports', 'Reports']];
-    return `<nav class="tabs" role="tablist">${list.map(([id, l]) => `<button class="tab ${active === id ? 'on' : ''}" role="tab" data-act="tab" data-tab="${id}">${l}</button>`).join('')}</nav>`;
+    const list = [['overview', 'Overview', 'chart-column'], ['wifi', 'Wi-Fi', 'wifi'], ['academic', 'Academic', 'building-2'], ['alerts', 'Alerts' + (p ? ` (${p})` : ''), 'bell'], ['reports', 'Reports', 'file-text']];
+    return `<nav class="tabs" role="tablist">${list.map(([id, l, ic]) => `<button class="tab ${active === id ? 'on' : ''}" role="tab" aria-selected="${active === id}" data-act="tab" data-tab="${id}"><span class="tic">${I(ic, 20)}</span>${l}</button>`).join('')}</nav>`;
   }
 
   /* ---------- shared blocks ---------- */
