@@ -2,7 +2,7 @@
 window.Sim = (function () {
   const S = window.Store, C = window.CFG, I = window.icon, V = window.V;
   const E = window.BEOSEngine;
-  let root = null, rows = null, fileName = '', last = null, busy = false, offLive = null, offStore = null;
+  let root = null, part = 'data', rows = null, fileName = '', last = null, busy = false, offLive = null, offStore = null;
   const mem = { room: 'E-201', rssi: '-52, -55, -51, -58, -54, -53, -56, -52, -55, -57', hvac: true, quick: null };
 
   const pct = x => (x * 100).toFixed(1) + '%';
@@ -46,6 +46,7 @@ window.Sim = (function () {
       <div class="btnrow"><a class="btn ghost sm" href="sample-data/sample_rssi.xlsx" download>${I('download', 15)}Sample file</a></div>
       <div id="up-out"></div></div>
 
+<!--LIVE-->
     <div class="card glass"><h3>${I('radio-tower', 19)}Live pipeline <span class="tag emp" id="lv-tag" style="margin-left:auto">idle</span></h3>
       <p class="d">Stream polls into the same engine. Rooms that sit empty with HVAC on raise alerts for the floor's guard.</p>
       <div class="seg" id="sg-mode"><button data-m="demo">Demo stream</button><button data-m="http">HTTP</button><button data-m="ws">WebSocket</button><button data-m="off">Off</button></div>
@@ -89,7 +90,7 @@ window.Sim = (function () {
     return `<details class="dt"><summary>Window table (${Math.min(60, wins.length)} of ${wins.length})</summary><div class="scroll-x"><table class="tbl"><tr><th>Room</th><th>Start (UTC)</th><th>P(occ)</th><th>Pred</th>${hasL ? '<th>Truth</th>' : ''}<th>HVAC</th></tr>${body}</table></div></details>`;
   }
   function renderUpload() {
-    const out = root.querySelector('#up-out');
+    const out = root && root.querySelector('#up-out'); if (!out) return;
     if (!rows) { out.innerHTML = ''; return; }
     const head = `<div class="mline" style="margin-top:14px"><span>${I('file-spreadsheet', 15)} <b>${V.esc(fileName)}</b> · ${rows.length.toLocaleString()} rows</span><button class="btn ghost sm" id="b-clear">${I('trash-2', 14)}</button></div>`;
     if (busy) { out.innerHTML = head + '<p class="note">Running the pipeline…</p>'; return; }
@@ -133,9 +134,9 @@ window.Sim = (function () {
 
   function apply() {
     if (!last || !last.rooms) return;
-    const list = last.rooms.map(r => ({ room: r.room, state: r.state, prob: r.prob, hvac: r.hvac, meta: { bld: r.bld, flr: r.flr } }));
+    const wm = last.summary.windowMin; const list = last.rooms.map(r => ({ room: r.room, state: r.state, prob: r.prob, hvac: r.hvac, meta: { bld: r.bld, flr: r.flr }, feats: r.feats, hist: r.hist, ts: r.end, streak: r.emptyStreak, emptyMin: r.emptyStreak * wm }));
     S.updateRooms(list, 'upload');
-    let n = 0; last.rooms.forEach(r => { if (r.alert && S.raise(r.room, { meta: { bld: r.bld, flr: r.flr }, alert: { prob: r.prob, source: 'upload' } })) n++; });
+    let n = 0; last.rooms.forEach(r => { if (r.alert && S.raise(r.room, { meta: { bld: r.bld, flr: r.flr }, alert: { prob: r.prob, source: 'upload', wifi: window.wifiNote(r.feats, r.prob) } })) n++; });
     if (last.summary.wasteKwh) S.addWaste(last.summary.wasteKwh);
     toast(`Applied ${list.length} rooms · ${n} new alert${n === 1 ? '' : 's'}`);
   }
@@ -220,6 +221,7 @@ window.Sim = (function () {
   function setSetting(k, v) { S.set({ settings: Object.assign({}, S.get().settings, { [k]: v }) }, 'settings'); if (rows) analyze(); }
   function bind() {
     const $ = s => root.querySelector(s);
+    if (part === 'data') {
     $('#sg-win').onclick = e => { const b = e.target.closest('button'); if (!b) return; $('#sg-win').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); setSetting('windowMin', +b.dataset.w); };
     const sw = (id, key) => { $(id).onclick = e => { const on = !e.currentTarget.classList.contains('on'); e.currentTarget.classList.toggle('on', on); e.currentTarget.setAttribute('aria-checked', on); setSetting(key, on); }; };
     sw('#sw-smooth', 'smooth'); sw('#sw-hvac', 'assumeHvac');
@@ -237,15 +239,20 @@ window.Sim = (function () {
     };
     $('#b-train').onclick = train; $('#b-loadm').onclick = () => $('#f-model').click(); $('#f-model').onchange = e => { loadModel(e.target.files[0]); e.target.value = ''; };
     $('#b-clearm').onclick = () => { S.setModel(null); if (rows) analyze(); toast('Using the built-in model'); };
+    }
+    if (part === 'live') {
     $('#sg-mode').onclick = e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.m === 'off') { window.Live.stop(); } else if (b.dataset.m === 'demo') { S.set({ settings: Object.assign({}, S.get().settings, { mode: 'demo' }) }); window.Live.start('demo'); return refreshLive(); } if (window.Live.mode !== 'off') window.Live.stop(); $('#sg-mode').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); S.set({ settings: Object.assign({}, S.get().settings, { mode: b.dataset.m }) }); refreshLive(); };
     $('#b-live').onclick = goLive; $('#b-livex').onclick = () => { window.Live.stop(); refreshLive(); };
+    }
   }
 
-  function mount(el) {
-    unmount(); root = el; el.innerHTML = template(); bind(); refreshModel(); refreshLive(); renderUpload();
-    offLive = window.Live.on(() => { if (root) refreshLive(); });
-    offStore = S.sub(k => { if (root && k === 'model') refreshModel(); });
-    const b = root.querySelector('#b-train'); if (last && last.summary) b.disabled = !last.summary.hasLabels;
+  function mount(el, which) {
+    unmount(); root = el; part = which || 'data';
+    const html = template(), at = html.indexOf('<!--LIVE-->');
+    el.innerHTML = part === 'live' ? html.slice(at + 11) : html.slice(0, at);
+    bind();
+    if (part === 'data') { refreshModel(); renderUpload(); const b = root.querySelector('#b-train'); if (last && last.summary) b.disabled = !last.summary.hasLabels; offStore = S.sub(k => { if (root && part === 'data' && k === 'model') refreshModel(); }); }
+    else { refreshLive(); offLive = window.Live.on(() => { if (root && part === 'live') refreshLive(); }); }
   }
   function unmount() { if (offLive) offLive(); if (offStore) offStore(); offLive = offStore = null; root = null; }
   return { mount, unmount, refreshLive };
