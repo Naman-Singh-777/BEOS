@@ -18,6 +18,16 @@ The app is plain HTML, CSS and JavaScript with no build step. The occupancy pipe
 - **Guard:** the alert queue with Acknowledge and Resolve (each alert shows the Wi-Fi evidence), plus Inspect Floor, Floor Map, View Routes and Report Issue.
 - **Student:** building and room overview.
 
+## Install it as an app
+
+Twinergy is a progressive web app. Open the site in Chrome or Edge on a laptop or desktop and use the install icon in the address bar (or Settings, then Install). On a phone, use Add to Home Screen. It opens in its own window and keeps working offline, because every file is cached. Live HTTP and WebSocket feeds still need a connection.
+
+The layout adapts to the screen:
+
+- **Phones:** one column with the tab bar across the top.
+- **Tablets:** a fluid two-column grid.
+- **Laptops and monitors:** a sidebar for navigation and a multi-column workspace. Keys 1 to 5 switch tabs. Settings and other dialogs open as centered panels.
+
 ## Uploading a file
 
 The file needs a header row. Column names are matched loosely (case and spaces ignored).
@@ -88,6 +98,7 @@ Then open http://localhost:8000. Opening `index.html` directly also works, but t
 
 ```
 index.html        app shell
+manifest.webmanifest, sw.js   install and offline support
 css/app.css       styles, light and dark
 js/engine.js      pipeline and features
 js/model.js       gradient-boosted trees: predict, train, cross-validate
