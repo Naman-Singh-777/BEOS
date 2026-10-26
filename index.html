@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#e8f7f7">
+<meta name="description" content="Twinergy: occupancy-aware HVAC energy optimization for campuses. Scores RSSI data from Wi-Fi access points to spot rooms running AC with nobody inside.">
+<title>Twinergy</title>
+<link rel="icon" href="assets/logo.png">
+<link rel="preload" href="fonts/roboto-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/roboto-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/bg.jpg" as="image">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div class="stage"><div class="phone" id="phone">
+  <div class="bg"></div><div class="veil"></div>
+  <main class="screen" id="screen"></main>
+  <button class="fab" data-act="settings" aria-label="Settings"></button>
+  <div class="scrim" id="scrim"></div><section class="sheet" id="sheet" aria-modal="true" role="dialog"></section>
+  <div class="toast" id="toast" role="status"></div>
+</div></div>
+<noscript>Twinergy needs JavaScript.</noscript>
+<script src="js/icons.js"></script>
+<script src="js/config.js"></script>
+<script src="js/engine.js"></script>
+<script src="js/model.js"></script>
+<script src="js/store.js"></script>
+<script src="js/compute.js"></script>
+<script src="js/live.js"></script>
+<script src="js/views.js"></script>
+<script src="js/sim.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
