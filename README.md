@@ -9,14 +9,14 @@ The app is plain HTML, CSS and JavaScript with no build step. The occupancy pipe
 ## What you can do
 
 - **Sign in as Admin, Security Guard or Student.** Each role has its own screens.
-- **Admin:** Overview, Academic, Alerts, Reports and Sim tabs.
-- **Guard:** the alert queue with Acknowledge and Resolve, plus Inspect Floor, Floor Map, View Routes and Report Issue.
+- **Admin:** Overview, Wi-Fi, Academic, Alerts and Reports tabs. The Overview carries a live Wi-Fi occupancy card.
+- **Wi-Fi tab (the core of the app):**
+  - **Monitor** lists every room as Waste Detected, Under Observation or Clear. Each card shows a waste-odds gauge, device count, signal strength, the share of sightings on the room's access point, the rupees, kg of CO₂ and kWh being lost, and a breakdown of the Wi-Fi indicators behind the call. Mark a room resolved or notify its guard from the card.
+  - **Scenarios** replays four classroom situations (class ends with the AC on, class ends with the AC off, AC stuck on, people coming and going) as Wi-Fi polls through the same engine.
+  - **Data** takes typed RSSI values or an Excel/CSV upload, shows per-room and per-window results, and sends them to the dashboard. It also holds the model controls.
+  - **Live** connects the built-in demo stream, an HTTP endpoint that is polled, or a WebSocket.
+- **Guard:** the alert queue with Acknowledge and Resolve (each alert shows the Wi-Fi evidence), plus Inspect Floor, Floor Map, View Routes and Report Issue.
 - **Student:** building and room overview.
-- **Sim tab:** run your own data through the pipeline.
-  - Type a few RSSI values for one room and get an answer straight away.
-  - Upload an Excel or CSV file and get per-room and per-window results, with accuracy figures if the file has a ground-truth column.
-  - Push the results to the dashboard, or export them as CSV.
-  - Connect a live feed: a built-in demo stream, an HTTP endpoint that is polled, or a WebSocket.
 
 ## Uploading a file
 
@@ -29,7 +29,7 @@ The file needs a header row. Column names are matched loosely (case and spaces i
 | RSSI_dBm | yes | Blank means the device was not seen |
 | MAC | no | Used to count distinct devices |
 | AP | no | Access point name, used to check the device is on the room's AP |
-| HVAC | no | 1 or 0. If missing, the Sim tab can assume HVAC is on |
+| HVAC | no | 1 or 0. If missing, the Wi-Fi tab can assume HVAC is on |
 | GT_Room_Status | no | 1 or 0. Enables accuracy, F1, FNR and FPR |
 | Building, Floor | no | Override where the room appears on the dashboard |
 
@@ -45,14 +45,14 @@ It follows the notebook step by step:
 4. Readings are grouped into 5 or 10 minute windows per room.
 5. Thirteen features are computed for each window.
 6. A model scores each window as occupied or empty.
-7. A room with HVAC on and an empty window raises a waste estimate. In live mode an alert fires after two empty evaluations in a row.
+7. A room with HVAC on and an empty window raises a waste estimate. In live mode an alert fires after two empty evaluations in a row. Per-room waste on the Wi-Fi tab is priced at ₹8.5 per kWh and 0.82 kg CO₂ per kWh, the factors the original app used, on a 1.5 kW unit.
 
 ### The model
 
 Out of the box the app uses a built-in logistic scoring rule. It is a hand-set stand-in, good enough to demo the flow (about 93% accuracy on the sample file) but not tuned to your building. Train a real model to get better results:
 
 - **In the browser:** upload a file with a `GT_Room_Status` column and press **Train on upload**. It runs 4-fold stratified cross-validation and uses the fitted gradient-boosted trees for everything in the app.
-- **With Python:** `python python/train_model.py your_data.xlsx` trains an XGBoost model and writes `models/model.json`. Commit that file and the site loads it on startup. You can also load any `model.json` from the Sim tab.
+- **With Python:** `python python/train_model.py your_data.xlsx` trains an XGBoost model and writes `models/model.json`. Commit that file and the site loads it on startup. You can also load any `model.json` from the Data view of the Wi-Fi tab.
 
 ## Python scripts
 
@@ -94,7 +94,8 @@ js/model.js       gradient-boosted trees: predict, train, cross-validate
 js/worker.js      runs parsing, scoring and training off the main thread
 js/live.js        demo, HTTP and WebSocket feeds
 js/views.js       screens
-js/sim.js         Sim tab
+js/wifi.js        Wi-Fi tab: monitor and scenarios
+js/sim.js         data upload, model controls and live feed panels
 python/           reference pipeline, training and prediction scripts
 tests/            synthetic data generator and parity checks
 ```

@@ -22,9 +22,9 @@ window.App = (function () {
       const key = 'login|' + sel + signing + dark;
       if (last.key === key && !force) return;
       last = { hdr: '', tabs: '', body: '', key };
-      window.Sim.unmount(); screen.innerHTML = V.login(sel, signing, dark); return;
+      window.Wifi.unmount(); screen.innerHTML = V.login(sel, signing, dark); return;
     }
-    const role = st.session.role, tab = role === 'admin' ? st.tab : 'main';
+    const role = st.session.role, tab = role === 'admin' ? (st.tab === 'sim' ? 'wifi' : st.tab) : 'main';
     const key = 'app|' + role;
     if (last.key !== key || force) {
       last = { hdr: '', tabs: '', body: '', key };
@@ -34,8 +34,8 @@ window.App = (function () {
     if (hdr !== last.hdr) { $('hdr').innerHTML = hdr; last.hdr = hdr; }
     if (role === 'admin') { const t = V.tabs(tab); if (t !== last.tabs) { $('tabs').innerHTML = t; last.tabs = t; const on = $('tabs').querySelector('.on'); if (on) on.scrollIntoView({ inline: 'center', block: 'nearest' }); } }
     const body = $('body');
-    if (tab === 'sim') { if (last.body !== 'sim') { window.Sim.mount(body); last.body = 'sim'; body.scrollTop = 0; } return; }
-    window.Sim.unmount();
+    if (tab === 'wifi') { if (last.body !== 'wifi') { window.Wifi.mount(body); last.body = 'wifi'; body.scrollTop = 0; } return; }
+    window.Wifi.unmount();
     const html = bodyHtml(role, tab), id = role + tab;
     if (html !== last.body || last.id !== id) {
       const keep = last.id === id ? body.scrollTop : 0;
@@ -123,13 +123,14 @@ window.App = (function () {
     else if (act === 'theme') { S.set({ theme: S.get().theme === 'dark' ? 'light' : 'dark' }); applyTheme(); last.key = last.key + ' '; render(true); if (sheet.classList.contains('on')) settingsSheet(); }
     else if (act === 'logout') { sel = null; S.set({ session: null }); last.key = ''; render(); }
     else if (act === 'tab') { if (el.dataset.tab !== S.get().tab) setTab(el.dataset.tab); closeSheet(); }
+    else if (act === 'open-wifi') { window.Wifi.open('monitor'); setTab('wifi'); }
     else if (act === 'bell') setTab('alerts');
     else if (act === 'ack') S.ack(el.dataset.id);
     else if (act === 'resolve') S.resolve(el.dataset.id, S.get().session && S.get().session.name);
     else if (act === 'report') { reportSel = el.dataset.id; last.body = ''; render(); downloadReport(reportSel); }
     else if (act === 'qa') sheetFor(el.dataset.q);
     else if (act === 'settings') settingsSheet();
-    else if (act === 'to-sim') { closeSheet(); setTab('sim'); }
+    else if (act === 'to-sim') { closeSheet(); window.Wifi.open('live'); setTab('wifi'); }
     else if (act === 'reset') { S.reset(); seen = new Set(); window.Live.start(S.get().settings.mode === 'off' ? 'demo' : S.get().settings.mode === 'demo' ? 'demo' : 'demo'); last.body = ''; last.hdr = ''; last.tabs = ''; render(); closeSheet(); toast('Demo data reset'); }
   });
   document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
