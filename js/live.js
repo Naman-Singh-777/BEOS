@@ -10,7 +10,7 @@ window.Live = (function () {
   const VPOLL = 30;                 // virtual seconds per demo poll
   let mode = 'off', timer = 0, evalTimer = 0, ws = null, busy = false;
   let buf = new Map(), vclock = 0, t0 = 0, tickN = 0, lastSince = 0;
-  const streak = {};
+  const streak = {}, emptyFrom = {};
   const stats = { polls: 0, evals: 0, lastEval: 0, rooms: 0, status: 'idle', error: '', mode: 'off' };
   const listeners = new Set();
   const note = () => listeners.forEach(f => f(stats));
@@ -106,14 +106,16 @@ window.Live = (function () {
         rows, options: { windowMin: winMin, smooth: cfg.smooth, assumeHvac: cfg.assumeHvac, iqr: false }, model: S.getModel(),
       });
       const list = res.rooms.map(r => Object.assign(r, { hvac: r.hvac && !hv.has(r.room) }));
-      S.updateRooms(list, mode);
       let waste = 0;
       list.forEach(r => {
         const bad = r.state === 'EMPTY' && r.hvac;
         streak[r.room] = bad ? (streak[r.room] || 0) + 1 : 0;
+        if (r.state === 'EMPTY') { if (emptyFrom[r.room] == null) emptyFrom[r.room] = r.ts; } else delete emptyFrom[r.room];
+        r.streak = streak[r.room]; r.emptyMin = emptyFrom[r.room] == null ? 0 : Math.max(0, (r.ts - emptyFrom[r.room]) / 60);
         if (bad) waste += window.CFG.HVAC_KW * ((mode === 'demo' ? 2 * VPOLL : 2) / 3600);
-        if (streak[r.room] >= cfg.minStreak) S.raise(r.room, { alert: { prob: r.prob, source: mode } });
+        if (streak[r.room] >= cfg.minStreak) S.raise(r.room, { alert: { prob: r.prob, source: mode, wifi: window.wifiNote(r.feats, r.prob) } });
       });
+      S.updateRooms(list, mode);
       if (waste) S.addWaste(waste);
       stats.evals++; stats.lastEval = Date.now(); stats.rooms = list.length;
     } catch (e) { stats.error = e.message; }
@@ -127,7 +129,7 @@ window.Live = (function () {
   }
   function start(m, opt) {
     stop(); mode = m; stats.mode = m; stats.polls = 0; stats.error = ''; lastSince = 0;
-    Object.keys(streak).forEach(k => delete streak[k]);
+    Object.keys(streak).forEach(k => delete streak[k]); Object.keys(emptyFrom).forEach(k => delete emptyFrom[k]);
     if (m === 'off') return;
     stats.status = m === 'demo' ? 'live' : 'connecting';
     if (m === 'demo') { demoStart(); timer = setInterval(demoTick, 1000); }

@@ -347,7 +347,8 @@
       out.push({
         room, state: last.pred, prob: last.prob, hvac: last.hvac, windows: ws.length,
         occupiedShare: occ / ws.length, emptyStreak: streak, alert: streak >= minStreak,
-        lastStart: last.start, wasteKwh: ws.reduce((s, w) => s + w.wasteKwh, 0),
+        lastStart: last.start, wasteKwh: ws.reduce((s, w) => s + w.wasteKwh, 0), feats: last.feats, end: last.end,
+        hist: ws.slice(-8).map(w => ({ ts: w.start, prob: w.prob, ndist: w.feats.ndist, mean: w.feats.mean, occ: w.pred === POS })),
       });
     });
     out.sort((a, b) => (a.room < b.room ? -1 : 1));

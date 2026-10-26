@@ -25,6 +25,8 @@ window.CFG = (function () {
   return {
     TARIFF: 0.2,            // rupees per kWh, the rate the reference figures were computed at
     HVAC_KW: 1.5,           // assumed draw of one running room unit
+    RATE_INR: 8.5,          // rupees per kWh used for per-room waste estimates (as in the original engine)
+    CO2_KG: 0.82,           // kg CO2 per kWh
     FLOORS, BUILDINGS, GUARDS, LEADERBOARD, HOURS,
     ACADEMIC: 'Academic Block E',
     USERS: { admin: { name: 'Director Office', role: 'Administrator' }, guard: { name: 'Rajesh Kumar', role: 'Security Guard' },
@@ -66,4 +68,11 @@ window.locateRoom = function (room, meta) {
   }
   if (!C.GUARDS[building][floor]) floor = 'Ground Floor';
   return { building, floor, guard: C.GUARDS[building][floor] };
+};
+
+/** One-line Wi-Fi evidence for an alert or room card. */
+window.wifiNote = function (f, prob) {
+  const p = Math.round(prob * 100) + '% occupied';
+  if (!f || !f.n_real) return 'No device seen on the room\u2019s access point \u00b7 ' + p;
+  return f.ndist + ' device' + (f.ndist === 1 ? '' : 's') + ' on the room AP \u00b7 mean ' + f.mean.toFixed(0) + ' dBm \u00b7 ' + p;
 };

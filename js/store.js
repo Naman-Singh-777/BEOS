@@ -67,9 +67,13 @@ window.Store = (function () {
     list.forEach(r => {
       const prev = st.rooms[r.room];
       const occupied = r.state === 'OCCUPIED';
+      let hist = (prev && prev.hist) || [];
+      if (r.hist) hist = r.hist;
+      else if (!hist.length || hist[hist.length - 1].ts !== r.ts) hist = hist.concat({ ts: r.ts, prob: r.prob, ndist: r.feats ? r.feats.ndist : 0, mean: r.feats ? r.feats.mean : -72, occ: occupied }).slice(-10);
       st.rooms[r.room] = Object.assign({}, prev, {
         id: r.room, occupied, prob: r.prob, hvac: r.hvac, updatedAt: now, source: source || 'pipeline',
         baseOcc: prev ? prev.baseOcc : occupied, meta: r.meta || (prev && prev.meta),
+        feats: r.feats || null, streak: r.streak || 0, emptyMin: r.emptyMin || 0, ts: r.ts || 0, hist,
       });
     });
     emit('rooms');
