@@ -113,7 +113,7 @@ window.Live = (function () {
         if (r.state === 'EMPTY') { if (emptyFrom[r.room] == null) emptyFrom[r.room] = r.ts; } else delete emptyFrom[r.room];
         r.streak = streak[r.room]; r.emptyMin = emptyFrom[r.room] == null ? 0 : Math.max(0, (r.ts - emptyFrom[r.room]) / 60);
         if (bad) waste += window.CFG.HVAC_KW * ((mode === 'demo' ? 2 * VPOLL : 2) / 3600);
-        if (streak[r.room] >= cfg.minStreak) S.raise(r.room, { alert: { prob: r.prob, source: mode, wifi: window.wifiNote(r.feats, r.prob) } });
+        if (streak[r.room] >= cfg.minStreak) S.raise(r.room, { kind: 'wifi', alert: { prob: r.prob, source: mode, wifi: window.wifiNote(r.feats, r.prob) } });
       });
       S.updateRooms(list, mode);
       if (waste) S.addWaste(waste);

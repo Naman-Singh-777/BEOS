@@ -14,8 +14,9 @@ window.App = (function () {
   function bodyHtml(role, tab) {
     if (role === 'guard') return V.guard();
     if (role === 'student') return V.student();
-    return { overview: V.overview, academic: V.academic, alerts: V.alerts, reports: () => V.reports(reportSel) }[tab]();
+    return { overview: V.overview, alerts: V.alerts, reports: () => V.reports(reportSel) }[tab]();
   }
+  function unmountTabs() { window.Wifi.unmount(); window.Classroom.unmount(); }
   function render(force) {
     const st = S.get(), dark = st.theme === 'dark';
     screen.classList.toggle('app', !!st.session);
@@ -23,7 +24,7 @@ window.App = (function () {
       const key = 'login|' + sel + signing + dark;
       if (last.key === key && !force) return;
       last = { hdr: '', tabs: '', body: '', key };
-      window.Wifi.unmount(); screen.innerHTML = V.login(sel, signing, dark); return;
+      unmountTabs(); screen.innerHTML = V.login(sel, signing, dark); return;
     }
     const role = st.session.role, tab = role === 'admin' ? (st.tab === 'sim' ? 'wifi' : st.tab) : 'main';
     const key = 'app|' + role;
@@ -35,8 +36,9 @@ window.App = (function () {
     if (hdr !== last.hdr) { $('hdr').innerHTML = hdr; last.hdr = hdr; }
     if (role === 'admin') { const t = V.tabs(tab); if (t !== last.tabs) { $('tabs').innerHTML = t; last.tabs = t; const on = $('tabs').querySelector('.on'); if (on) on.scrollIntoView({ inline: 'center', block: 'nearest' }); } }
     const body = $('body');
-    if (tab === 'wifi') { if (last.body !== 'wifi') { window.Wifi.mount(body); last.body = 'wifi'; body.scrollTop = 0; } return; }
-    window.Wifi.unmount();
+    const live = { wifi: window.Wifi, academic: window.Classroom }[tab];       // tabs that run their own live view
+    if (live) { if (last.body !== tab) { unmountTabs(); live.mount(body); last.body = tab; body.scrollTop = 0; } return; }
+    unmountTabs();
     const html = bodyHtml(role, tab), id = role + tab;
     if (html !== last.body || last.id !== id) {
       const keep = last.id === id ? body.scrollTop : 0;
@@ -53,7 +55,7 @@ window.App = (function () {
   scrim.onclick = closeSheet;
 
   function roomTile(id) {
-    const r = S.get().rooms[id], act = S.q.active().some(a => a.room === id);
+    const r = S.get().classes[id], act = S.q.active().some(a => a.room === id);
     if (!r) return `<div class="rm nofeed">${id}</div>`;
     if (act || (!r.occupied && r.hvac)) return `<div class="rm waste" title="HVAC running, room empty">${id}</div>`;
     return `<div class="rm ${r.occupied ? '' : 'empty'}">${id}</div>`;
@@ -63,9 +65,9 @@ window.App = (function () {
 
   function sheetFor(q) {
     if (q === 'inspect') {
-      const rooms = Object.values(S.get().rooms).filter(r => window.locateRoom(r.id, r.meta).building === C.ACADEMIC);
+      const rooms = Object.values(S.get().classes);
       const occ = rooms.filter(r => r.occupied).length, waste = rooms.filter(r => !r.occupied && r.hvac).length;
-      openSheet(`<h2>${I('eye', 21)}Inspect Floor</h2><p class="lead">Live room status from the occupancy engine. ${rooms.length} room${rooms.length === 1 ? '' : 's'} reporting: ${occ} occupied, ${waste} with HVAC running empty.</p>${legend}
+      openSheet(`<h2>${I('eye', 21)}Inspect Floor</h2><p class="lead">Live classroom status from the CO₂ and door-counter sensors. ${rooms.length} room${rooms.length === 1 ? '' : 's'} reporting: ${occ} occupied, ${waste} with HVAC running empty.</p>${legend}
         <div class="seg" id="fl-seg">${C.FLOORS.slice(0, 3).map((f, i) => `<button data-f="${i}" class="${i === 0 ? 'on' : ''}">${f}</button>`).join('')}</div><div id="fl-grid" style="margin-top:14px">${floorGrid(0)}</div>`);
       $('fl-seg').onclick = e => { const b = e.target.closest('button'); if (!b) return; $('fl-seg').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); $('fl-grid').innerHTML = floorGrid(+b.dataset.f); };
     } else if (q === 'map') {
@@ -89,7 +91,8 @@ window.App = (function () {
     const st = S.get(), dark = st.theme === 'dark', m = window.Live.mode;
     openSheet(`<h2>${I('settings', 21)}Settings</h2><p class="lead">Twinergy v1.0.0</p>
       <div class="srow"><span>Dark mode<small>Easier on the eyes at night</small></span><button class="sw ${dark ? 'on' : ''}" data-act="theme" role="switch" aria-checked="${dark}" aria-label="Dark mode"></button></div>
-      <div class="srow"><span>Data source<small>${{ demo: 'Demo stream (simulated Wi-Fi polls)', http: 'HTTP endpoint', ws: 'WebSocket', off: 'Paused' }[m]}</small></span>${st.session && st.session.role === 'admin' ? `<button class="btn ghost sm" data-act="to-sim">Configure</button>` : ''}</div>
+      ${st.session && st.session.role === 'admin' ? `<div class="srow"><span>Hostel Wi-Fi source<small>${{ demo: 'Demo stream (simulated Wi-Fi polls)', http: 'HTTP endpoint', ws: 'WebSocket', off: 'Paused' }[m]}</small></span><button class="btn ghost sm" data-act="to-sim">Configure</button></div>
+      <div class="srow"><span>Classroom sensors source<small>${{ demo: 'Demo stream (simulated CO\u2082 and door counters)', http: 'HTTP endpoint', ws: 'WebSocket', off: 'Paused' }[window.Sensors.mode]}</small></span><button class="btn ghost sm" data-act="to-class">Configure</button></div>` : ''}
       ${installEv ? `<div class="srow"><span>Install app<small>Open Twinergy in its own window and use it offline</small></span><button class="btn ghost sm" data-act="install">Install</button></div>` : ''}
       <div class="srow"><span>Reset demo data<small>Clears alerts and restarts the stream</small></span><button class="btn danger sm" data-act="reset">Reset</button></div>
       <p class="note" style="margin-top:14px">Made with care for Thapar Institute.</p>`);
@@ -126,6 +129,7 @@ window.App = (function () {
     else if (act === 'logout') { sel = null; S.set({ session: null }); last.key = ''; render(); }
     else if (act === 'tab') { if (el.dataset.tab !== S.get().tab) setTab(el.dataset.tab); closeSheet(); }
     else if (act === 'open-wifi') { window.Wifi.open('monitor'); setTab('wifi'); }
+    else if (act === 'open-class') { window.Classroom.open('monitor'); setTab('academic'); }
     else if (act === 'bell') setTab('alerts');
     else if (act === 'ack') S.ack(el.dataset.id);
     else if (act === 'resolve') S.resolve(el.dataset.id, S.get().session && S.get().session.name);
@@ -134,7 +138,8 @@ window.App = (function () {
     else if (act === 'settings') settingsSheet();
     else if (act === 'install') { if (installEv) { installEv.prompt(); installEv = null; closeSheet(); } }
     else if (act === 'to-sim') { closeSheet(); window.Wifi.open('live'); setTab('wifi'); }
-    else if (act === 'reset') { S.reset(); seen = new Set(); window.Live.start(S.get().settings.mode === 'off' ? 'demo' : S.get().settings.mode === 'demo' ? 'demo' : 'demo'); last.body = ''; last.hdr = ''; last.tabs = ''; render(); closeSheet(); toast('Demo data reset'); }
+    else if (act === 'to-class') { closeSheet(); window.Classroom.open('live'); setTab('academic'); }
+    else if (act === 'reset') { S.reset(); seen = new Set(); window.Live.start('demo'); window.Sensors.start('demo'); last.body = ''; last.hdr = ''; last.tabs = ''; render(); closeSheet(); toast('Demo data reset'); }
   });
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') closeSheet();
@@ -147,7 +152,7 @@ window.App = (function () {
   window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEv = e; });
   window.addEventListener('appinstalled', () => { installEv = null; toast('Twinergy installed'); closeSheet(); });
 
-  S.sub(kind => { if (kind === 'alerts' || kind === 'rooms' || kind === 'state') { if (kind === 'state') return; render(); } });
+  S.sub(kind => { if (kind === 'alerts' || kind === 'rooms' || kind === 'classes' || kind === 'state') { if (kind === 'state') return; render(); } });
 
   /* ---------- boot ---------- */
   applyTheme(); render();
@@ -156,6 +161,9 @@ window.App = (function () {
   if (s.mode === 'off') window.Live.start('off');
   else if ((s.mode === 'http' || s.mode === 'ws') && s.url) window.Live.start(s.mode, { url: s.url, pollSec: s.pollSec });
   else window.Live.start('demo');
+  if (s.cmode === 'off') window.Sensors.start('off');
+  else if ((s.cmode === 'http' || s.cmode === 'ws') && s.curl) window.Sensors.start(s.cmode, { url: s.curl, pollSec: s.cpoll });
+  else window.Sensors.start('demo');
   if (!S.getModel()) fetch('models/model.json', { cache: 'no-cache' }).then(r => (r.ok ? r.json() : null)).then(m => { if (m && m.type === 'gbt') S.setModel(m, false); }).catch(() => {});
 
   return { toast, render };

@@ -42,9 +42,19 @@ window.CFG = (function () {
       avoidableKwh: 35600, savings: 12450,
       co2: { monthly: 10712, avoidable: 1424, saved: 12450 },
     },
-    DEMO_ROOMS: ['E-101', 'E-102', 'E-201', 'E-202', 'E-203', 'E-301', 'E-302', 'E-303'],
+    DEMO_ROOMS: ['H-101', 'H-102', 'H-201', 'H-202', 'H-203', 'H-301', 'H-302', 'H-303'],   // hostel rooms (Wi-Fi occupancy)
     // seconds after the stream starts at which each room is vacated (HVAC left running)
-    DEMO_VACATE: { 'E-203': 8, 'E-303': 28, 'E-202': 48, 'E-201': 68 },
+    DEMO_VACATE: { 'H-203': 8, 'H-303': 28, 'H-202': 48, 'H-201': 68 },
+    // classrooms (Academic Block E): each one has ONE kind of sensor, a CO2 sensor or a time-of-flight door counter
+    CLASS_ROOMS: [
+      { id: 'E-101', sensor: 'co2' }, { id: 'E-102', sensor: 'tof' }, { id: 'E-201', sensor: 'co2' }, { id: 'E-202', sensor: 'tof' },
+      { id: 'E-203', sensor: 'co2' }, { id: 'E-301', sensor: 'tof' }, { id: 'E-302', sensor: 'co2' }, { id: 'E-303', sensor: 'tof' },
+    ],
+    CLASS_PEOPLE: { 'E-101': 24, 'E-102': 18, 'E-201': 30, 'E-202': 12, 'E-203': 20, 'E-301': 26, 'E-302': 16, 'E-303': 22 },
+    CLASS_VACATE: { 'E-203': 8, 'E-303': 28, 'E-202': 48, 'E-201': 68 },   // seconds after the demo starts (30 s of virtual time per second)
+    CO2_BASE: 420,          // outdoor CO2, ppm
+    CO2_WIN_MIN: 5,         // minutes of readings used for the CO2 trend
+    CLASS_GRACE_MIN: 5,     // a classroom must stay empty this long (data time) before it counts as waste
     REPORTS: [
       { id: 'weekly', title: 'Weekly Energy Report', sub: "Full breakdown of this week's consumption and waste", icon: 'chart-column' },
       { id: 'monthly', title: 'Monthly Sustainability Report', sub: 'Trends, rankings, and improvement suggestions', icon: 'trending-up' },
@@ -54,11 +64,12 @@ window.CFG = (function () {
 })();
 
 /** Work out which building / floor / guard a room id belongs to. */
-window.locateRoom = function (room, meta) {
+window.locateRoom = function (room, meta, kind) {
   const C = window.CFG, id = String(room).trim();
-  let building = C.ACADEMIC, fl = 1;
+  // kind: 'wifi' = hostel rooms, 'class' = classrooms (CO2 / ToF). Without it the room prefix decides.
+  let building = kind === 'wifi' ? 'Hostel Block A' : C.ACADEMIC, fl = 1;
   const m = id.match(/^([A-Za-z]+)[-_ ]?(\d)(\d{2})$/);
-  if (m) { if (m[1].toUpperCase() === 'H') building = 'Hostel Block A'; fl = Math.max(0, +m[2] - 1); }
+  if (m) { if (!kind && m[1].toUpperCase() === 'H') building = 'Hostel Block A'; fl = Math.max(0, +m[2] - 1); }
   else { const n = id.match(/(\d+)/); if (n) fl = Math.floor(+n[1] / 100) % 3; }
   let floor = C.FLOORS[fl] || 'Ground Floor';
   if (meta && meta.bld) building = /hostel/i.test(meta.bld) ? 'Hostel Block A' : C.ACADEMIC;
@@ -75,4 +86,15 @@ window.wifiNote = function (f, prob) {
   const p = Math.round(prob * 100) + '% occupied';
   if (!f || !f.n_real) return 'No device seen on the room\u2019s access point \u00b7 ' + p;
   return f.ndist + ' device' + (f.ndist === 1 ? '' : 's') + ' on the room AP \u00b7 mean ' + f.mean.toFixed(0) + ' dBm \u00b7 ' + p;
+};
+
+/** One-line sensor evidence for a classroom alert or card. */
+window.sensorNote = function (r) {
+  const p = Math.round((r.prob || 0) * 100) + '% occupied';
+  if (r.sensor === 'tof') {
+    const lc = r.lastCross == null ? 'no crossing seen yet' : 'last crossing ' + Math.max(0, Math.round((r.ts - r.lastCross) / 60)) + ' min ago';
+    return 'Door counter: ' + r.count + ' inside (' + r.inN + ' in, ' + r.outN + ' out) \u00b7 ' + lc + ' \u00b7 ' + p;
+  }
+  const sl = r.slope || 0, tr = Math.abs(sl) < 1 ? 'steady' : (sl > 0 ? 'rising ' : 'falling ') + Math.abs(sl).toFixed(0) + ' ppm/min';
+  return 'CO\u2082 ' + Math.round(r.ppm).toLocaleString('en-US') + ' ppm, ' + tr + ' \u00b7 ' + p;
 };

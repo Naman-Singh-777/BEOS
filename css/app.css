@@ -453,3 +453,14 @@ pre.code { margin: 8px 0 0; padding: 10px 12px; border-radius: 12px; background:
 @media (min-width: 1200px) { .body > .chart { grid-column: auto; } }
 @media (min-width: 600px) { .body > .rep, .body > .two { grid-column: 1 / -1; } }
 @media (min-width: 1500px) { .body > .rep { grid-column: span 1; } .body > .two { grid-column: span 2; } }
+
+/* overview: classroom-sensor and hostel Wi-Fi cards sit side by side */
+.wfrow { display: block; }
+@media (min-width: 600px) {
+  .body > .wfrow { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; }
+  .wfrow > .wfc { margin: 0; }
+}
+@media (min-width: 1360px) { .body > .row2 { grid-column: 1 / -1; } }
+@media (min-width: 1500px) { .body > .row2 { grid-column: span 1; } .body > .wfrow { grid-column: span 2; } }
+
+@media (max-width: 430px) { .energy small { font-size: 11px; } .energy .c { padding: 0 3px; } }

@@ -1,20 +1,20 @@
 /*
- * "Wi-Fi" tab: the HVAC waste monitor, driven by Wi-Fi occupancy.
+ * "Wi-Fi" tab: the HVAC waste monitor for HOSTEL rooms, driven by Wi-Fi occupancy (classrooms use CO2 / ToF sensors, see classroom.js).
  *   Monitor    live rooms grouped as Waste Detected / Under Observation / Clear, with the evidence behind each call
- *   Scenarios  scripted classroom situations replayed through the same engine
+ *   Scenarios  scripted hostel-room situations replayed through the same engine
  *   Data       quick RSSI check, Excel/CSV upload, model controls (sim.js)
  *   Live       demo stream, HTTP polling, WebSocket (sim.js)
  */
 window.Wifi = (function () {
   const S = window.Store, C = window.CFG, I = window.icon, V = window.V, E = window.BEOSEngine;
   let root = null, body = null, view = 'monitor', selRoom = null, offStore = null, offLive = null, raf = 0, lastHtml = '';
-  const scen = { room: 'E-201', id: 'class_ends_hvac_on', out: null, busy: false };
+  const scen = { room: 'H-201', id: 'class_ends_hvac_on', out: null, busy: false };
 
   const fix = (x, d) => (isFinite(x) ? x.toFixed(d == null ? 0 : d) : '–');
   const toast = m => window.App && window.App.toast(m);
   const clockOf = ts => new Date(ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   const SCENARIOS = [
-    { id: 'class_ends_hvac_on', label: 'Class ends, AC stays on', icon: 'wifi-off', d: 'Three phones on the room AP for 15 minutes, then everyone leaves. The AC keeps running.' },
+    { id: 'class_ends_hvac_on', label: 'Class ends, AC stays on', icon: 'wifi-off', d: 'Three phones on the room AP for 15 minutes, then the residents leave. The AC keeps running.' },
     { id: 'class_ends_hvac_off', label: 'Class ends, AC turns off', icon: 'circle-check', d: 'Same exit, but the AC is switched off two minutes later. No waste.' },
     { id: 'hvac_fault', label: 'AC fault (stuck on)', icon: 'triangle-alert', d: 'A brief visit, then nobody for the rest of 40 minutes with the unit still running.' },
     { id: 'intermittent', label: 'Intermittent occupancy', icon: 'refresh-cw', d: 'People come and go every 5 minutes and the room is occupied at the end. No waste.' },
@@ -66,7 +66,7 @@ window.Wifi = (function () {
   function tags(w) { return `<div class="wtags"><span>${I('indian-rupee', 14)}${w.inr}</span><span>${I('leaf', 14)}${w.co2} kg CO₂</span><span>${I('zap', 14)}${w.kwh} kWh</span></div>`; }
 
   function roomCard(r, kind) {
-    const loc = window.locateRoom(r.id, r.meta), list = indicators(r), score = confidence(list), w = waste(r.emptyMin);
+    const loc = window.locateRoom(r.id, r.meta, 'wifi'), list = indicators(r), score = confidence(list), w = waste(r.emptyMin);
     const open = selRoom === r.id;
     return `<div class="wc glass ${kind}${open ? ' open' : ''}" data-room="${V.esc(r.id)}">
       <button class="wc-top" data-wf="sel" data-room="${V.esc(r.id)}" aria-expanded="${open}"><span><b>${V.esc(r.id)}</b><small>${V.esc(loc.building)} • ${V.esc(loc.floor)}</small></span>
@@ -78,7 +78,7 @@ window.Wifi = (function () {
   }
   function detail(r) {
     const h = (r.hist || []).slice(-8).reverse();
-    const loc = window.locateRoom(r.id, r.meta);
+    const loc = window.locateRoom(r.id, r.meta, 'wifi');
     return `<div class="card glass wdet"><h3>${I('map', 18)}Room ${V.esc(r.id)} details</h3><p class="d">${V.esc(loc.building)} • ${V.esc(loc.floor)} · guard ${V.esc(loc.guard)}</p>
       ${r.feats ? `<p class="note" style="margin:0 0 8px">${V.esc(window.wifiNote(r.feats, r.prob))}</p>` : ''}
       <div class="scroll-x"><table class="tbl"><tr><th>Time</th><th>Devices</th><th>Signal</th><th>P(occ)</th><th>State</th></tr>${h.length ? h.map(x => `<tr><td>${clockOf(x.ts)}</td><td>${x.ndist}</td><td>${x.ndist ? fix(x.mean) + ' dBm' : '–'}</td><td>${fix(x.prob * 100)}%</td><td style="color:var(--${x.occ ? 'green' : 'faint'})">${x.occ ? 'Occupied' : 'Empty'}</td></tr>`).join('') : '<tr><td colspan="5">No history yet</td></tr>'}</table></div></div>`;
@@ -88,7 +88,7 @@ window.Wifi = (function () {
   function monitorHtml() {
     const st = S.get(), rooms = Object.values(st.rooms).sort((a, b) => (a.id < b.id ? -1 : 1));
     const L = window.Live;
-    if (!rooms.length) return `<div class="empty glass">${I('wifi-off', 20)}<br>No rooms reporting yet. Start the demo stream, upload a file, or connect a feed from the Live and Data tabs.</div>`;
+    if (!rooms.length) return `<div class="empty glass">${I('wifi-off', 20)}<br>No hostel rooms reporting yet. Start the demo stream, upload a file, or connect a feed from the Live and Data tabs.</div>`;
     const g = { waste: [], watch: [], clear: [] }; rooms.forEach(r => g[classify(r)].push(r));
     const m = S.getModel(), src = { demo: 'Demo stream', http: 'HTTP feed', ws: 'WebSocket feed', off: 'No live feed' }[L.mode];
     const sel = selRoom && st.rooms[selRoom];
@@ -120,7 +120,7 @@ window.Wifi = (function () {
         <p class="note">Bars show P(occupied) per window. AC marks windows where the unit was running.</p>${indBlock(list)}
         <div class="btnrow"><button class="btn sm" data-wf="send">${I('send', 14)}Send to dashboard</button></div>`;
     }
-    return `<div class="card glass"><h3>${I('flask-conical', 18)}Scenario Simulator</h3><p class="d">Pick a room, then replay a situation as Wi-Fi polls through the occupancy engine.</p>
+    return `<div class="card glass"><h3>${I('flask-conical', 18)}Scenario Simulator</h3><p class="d">Pick a hostel room, then replay a situation as Wi-Fi polls through the occupancy engine.</p>
       <div class="chips">${C.DEMO_ROOMS.map(id => `<button class="chip ${scen.room === id ? 'on' : ''}" data-wf="room" data-room="${id}">${id}</button>`).join('')}</div>
       <div class="scn">${SCENARIOS.map(x => `<button class="${x.id === scen.id ? 'on' : ''}" data-wf="scn" data-id="${x.id}">${I(x.icon, 18)}<span>${x.label}</span></button>`).join('')}</div>
       <p class="note">${sc.d}</p><div class="btnrow"><button class="btn" data-wf="run">${I('play', 15)}Run scenario</button></div><div id="scn-out">${res}</div></div>`;
@@ -154,7 +154,7 @@ window.Wifi = (function () {
     const o = scen.out; if (!o || !o.res) return;
     const rm = o.res.rooms[0];
     S.updateRooms([{ room: scen.room, state: rm.state, prob: rm.prob, hvac: rm.hvac, feats: rm.feats, hist: rm.hist, ts: rm.end, streak: rm.emptyStreak, emptyMin: rm.emptyStreak * o.windowMin }], 'scenario');
-    const a = rm.alert && S.raise(scen.room, { alert: { prob: rm.prob, source: 'scenario', wifi: window.wifiNote(rm.feats, rm.prob) } });
+    const a = rm.alert && S.raise(scen.room, { kind: 'wifi', alert: { prob: rm.prob, source: 'scenario', wifi: window.wifiNote(rm.feats, rm.prob) } });
     toast(a ? `Alert raised for ${scen.room}` : rm.alert ? `${scen.room} already has an open alert` : `${scen.room} updated on the dashboard`);
   }
 
@@ -194,7 +194,7 @@ window.Wifi = (function () {
       else { st.hvacOff[room] = true; st.cooldown[room] = Date.now() + 600000; if (st.rooms[room]) st.rooms[room].hvac = false; S.save(); S.emit('rooms'); }
       toast(`${room} marked resolved, AC off`);
     } else if (a === 'notify') {
-      const r = st.rooms[room], n = S.raise(room, { meta: r && r.meta, alert: { prob: r ? r.prob : 0, source: 'wifi-monitor', wifi: r ? window.wifiNote(r.feats, r.prob) : '' } });
+      const r = st.rooms[room], n = S.raise(room, { kind: 'wifi', meta: r && r.meta, alert: { prob: r ? r.prob : 0, source: 'wifi-monitor', wifi: r ? window.wifiNote(r.feats, r.prob) : '' } });
       toast(n ? `Guard ${n.guard} notified` : `${room} already has an open alert`);
     } else if (a === 'room') { scen.room = room; scen.out = null; paint(true); }
     else if (a === 'scn') { scen.id = el.dataset.id; scen.out = null; paint(true); }
@@ -218,5 +218,5 @@ window.Wifi = (function () {
     window.Sim.unmount(); if (root) root.onclick = null; root = null; body = null; lastHtml = '';
   }
   function open(v) { if (v) view = v; }
-  return { mount, unmount, open, indicators, confidence, waste };
+  return { mount, unmount, open, indicators, confidence, waste, gauge, tone, indBlock, tags, fix, clockOf };
 })();

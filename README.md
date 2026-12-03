@@ -1,6 +1,6 @@
 # Twinergy
 
-A mobile web app for spotting empty rooms that still have the air conditioning running. It is built for the CoE | DSAI energy project at Thapar Institute. Wi-Fi RSSI readings go in, and the app says which rooms are occupied, which are empty, and where HVAC is running for nobody.
+A web app for spotting empty rooms that still have the air conditioning running. It is built for the CoE | DSAI energy project at Thapar Institute and works on phones, tablets and desktop monitors. Two separate systems feed it: **classrooms** use a CO₂ sensor or a time-of-flight door counter (one kind per room), and **hostel rooms** use Wi-Fi occupancy from access-point RSSI. Either way the app says which rooms are occupied, which are empty, and where the AC is running for nobody.
 
 Live site: https://naman-singh-777.github.io/BEOS/
 
@@ -9,8 +9,9 @@ The app is plain HTML, CSS and JavaScript with no build step. The occupancy pipe
 ## What you can do
 
 - **Sign in as Admin, Security Guard or Student.** Each role has its own screens.
-- **Admin:** Overview, Wi-Fi, Academic, Alerts and Reports tabs. The Overview carries a live Wi-Fi occupancy card.
-- **Wi-Fi tab (the core of the app):**
+- **Admin:** Overview, Wi-Fi, Academic, Alerts and Reports tabs. The Overview carries a live card for each system.
+- **Academic tab (classrooms, CO₂ and ToF sensors):** Monitor lists each classroom as Waste Detected, Under Observation or Clear with the evidence behind the call (CO₂ level and trend, or people counted at the door). Scenarios replays four classroom situations for either sensor. Live connects the demo stream, an HTTP endpoint or a WebSocket. The floor guards and open alerts sit below the monitor.
+- **Wi-Fi tab (hostel rooms, Wi-Fi occupancy):**
   - **Monitor** lists every room as Waste Detected, Under Observation or Clear. Each card shows a waste-odds gauge, device count, signal strength, the share of sightings on the room's access point, the rupees, kg of CO₂ and kWh being lost, and a breakdown of the Wi-Fi indicators behind the call. Mark a room resolved or notify its guard from the card.
   - **Scenarios** replays four classroom situations (class ends with the AC on, class ends with the AC off, AC stuck on, people coming and going) as Wi-Fi polls through the same engine.
   - **Data** takes typed RSSI values or an Excel/CSV upload, shows per-room and per-window results, and sends them to the dashboard. It also holds the model controls.
@@ -86,17 +87,31 @@ HTTP mode polls your URL and adds `?since=<last timestamp>`. WebSocket mode list
 
 The server must allow cross-origin requests (CORS). If the site is served over HTTPS, the endpoint must be HTTPS too.
 
-## Live sensors (ESP32 over Wi-Fi)
+## Classroom sensors (CO₂ and ToF)
+
+Each classroom has one kind of sensor, never both:
+
+| Sensor | What the node sends | How occupancy is decided |
+| --- | --- | --- |
+| CO₂ (Sensirion SCD40/SCD41) | `{Room, Sensor:"co2", CO2_ppm, Temp_C, RH, HVAC}` every 30 s | Level above outdoor air (420 ppm) and the trend over 5 minutes. People hold CO₂ up or push it higher, an empty room falls back to fresh air. |
+| ToF door counter (VL53L1X) | `{Room, Sensor:"tof", In, Out, HVAC}` every 10 s | Two zones across the doorway tell entering from leaving. The node sends running totals since boot, so people inside = In − Out and a repeated message never double counts. |
+
+A room is waste when it is empty, the AC is on, and that has held for 5 minutes (`CLASS_GRACE_MIN` in `js/config.js`) and two checks in a row. Then the floor's guard is alerted.
+
+Things to know:
+- The CO₂ rule is a set of starting values (`co2Prob` in `js/sensors.js`). Check it against a few real days in your rooms and adjust.
+- A door counter can drift if it misses a crossing. **Reset count** on the room card sets it to zero, and a node reboot restarts its totals.
+- A node that stops reporting for 5 minutes is shown as offline and never raises an alert.
 
 ```
-ESP32 in each room --POST every 30 s--> relay (relay/server.js, HTTPS) <--poll every 2-10 s-- the web app (Wi-Fi > Live > HTTP)
+ESP32 node in each classroom --POST--> relay (relay/server.js, HTTPS) <--poll-- web app (Academic > Live > HTTP)
 ```
 
-1. **Relay.** Deploy `relay/` anywhere that runs Node (Render web service: root directory `relay`, start command `node server.js`). Set `INGEST_KEY` (and optionally `READ_KEY`). Check `https://<relay>/nodes` to see which rooms are reporting.
-2. **Node.** Open `esp32/twinergy_node/twinergy_node.ino`, set the Wi-Fi name and password, `ROOM`, `RELAY_URL`, `API_KEY` and `SALT`, and flash one board per room. When it gets power it joins the Wi-Fi, counts the devices on that access point and posts the result. MACs are hashed on the chip.
-3. **App.** Wi-Fi tab, Live, choose HTTP, enter `https://<relay>/feed` (add `?key=<READ_KEY>` if you set one), start.
+1. **Relay.** Deploy `relay/` anywhere that runs Node (Render web service: root directory `relay`, start command `node server.js`). Set `INGEST_KEY` (and optionally `READ_KEY`). `https://<relay>/nodes` shows which rooms are reporting.
+2. **Nodes.** Flash `esp32/co2_node/co2_node.ino` or `esp32/tof_node/tof_node.ino` (one per classroom, matching its sensor). Set the Wi-Fi name and password, `ROOM`, `RELAY_URL`, `API_KEY`. The nodes join the Wi-Fi when they get power and start posting. Wiring and libraries are at the top of each sketch.
+3. **App.** Academic tab, Live, choose HTTP, enter `https://<relay>/sensors` (add `?key=<READ_KEY>` if you set one), Connect.
 
-A node sends one blank row when it hears nobody. That is how the model learns a room is empty, so do not drop it. Set `HVAC_PIN` to read a real AC signal, otherwise the node reports the AC as on. The ESP32 only hears 2.4 GHz devices on its access point's channel.
+Hostel Wi-Fi data can use the same relay: post rows to `/ingest` and read them from `/feed` in the Wi-Fi tab's Live panel.
 
 ## Run locally
 
@@ -115,10 +130,14 @@ css/app.css       styles, light and dark
 js/engine.js      pipeline and features
 js/model.js       gradient-boosted trees: predict, train, cross-validate
 js/worker.js      runs parsing, scoring and training off the main thread
-js/live.js        demo, HTTP and WebSocket feeds
+js/live.js        hostel Wi-Fi feeds: demo, HTTP and WebSocket
+js/sensors.js     classroom CO2 / ToF engine and feeds
+js/classroom.js   Academic tab: classroom monitor, scenarios, live feed
 js/views.js       screens
-js/wifi.js        Wi-Fi tab: monitor and scenarios
+js/wifi.js        Wi-Fi tab (hostel rooms): monitor and scenarios
 js/sim.js         data upload, model controls and live feed panels
-python/           reference pipeline, training and prediction scripts
+relay/            small server between the ESP32 nodes and the app
+esp32/            firmware for the CO2 node and the ToF door counter
+python/           reference pipeline, training and prediction scripts (hostel Wi-Fi)
 tests/            synthetic data generator and parity checks
 ```

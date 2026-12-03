@@ -56,13 +56,17 @@ window.V = (function () {
   }
 
   /* ---------- admin ---------- */
-  function wifiCard() {
-    const rooms = Object.values(S.get().rooms), n = { occ: 0, emp: 0, waste: 0 };
+  function summaryCard(act, icon, title, rooms, live, doing, idle) {
+    const n = { occ: 0, emp: 0, waste: 0 };
     rooms.forEach(r => { if (r.occupied) n.occ++; else { n.emp++; if (r.hvac) n.waste++; } });
-    const live = window.Live.mode !== 'off';
-    return `<button class="wfc glass" data-act="open-wifi"><div class="wh"><span>${I('wifi', 18)}Wi-Fi Occupancy</span><span class="tag ${live ? 'occ' : 'emp'}">${live ? 'live' : 'idle'}</span></div>
+    return `<button class="wfc glass" data-act="${act}"><div class="wh"><span>${I(icon, 18)}${title}</span><span class="tag ${live ? 'occ' : 'emp'}">${live ? 'live' : 'idle'}</span></div>
       <div class="wn"><div><b class="teal">${n.occ}</b><small>Occupied</small></div><div><b>${n.emp}</b><small>Empty</small></div><div><b class="red">${n.waste}</b><small>AC on, empty</small></div></div>
-      <div class="wl">${rooms.length ? `Scoring ${rooms.length} rooms from access-point RSSI` : live ? 'Waiting for the first poll' : 'No feed connected'}${I('chevron-right', 16)}</div></button>`;
+      <div class="wl">${rooms.length ? doing(rooms.length) : live ? 'Waiting for the first reading' : idle}${I('chevron-right', 16)}</div></button>`;
+  }
+  function sensorCards() {
+    const S2 = S.get();
+    return `<div class="wfrow">${summaryCard('open-class', 'wind', 'Classroom Sensors', Object.values(S2.classes), window.Sensors.mode !== 'off', n => `Reading ${n} classrooms from CO\u2082 sensors and door counters`, 'No sensor feed connected')}
+      ${summaryCard('open-wifi', 'wifi', 'Hostel Wi-Fi Occupancy', Object.values(S2.rooms), window.Live.mode !== 'off', n => `Scoring ${n} hostel rooms from access-point RSSI`, 'No feed connected')}</div>`;
   }
   function overview() {
     const t = S.derived.totals();
@@ -72,7 +76,7 @@ window.V = (function () {
           <div class="c"><div class="n teal">${num(t.total)}</div><small>Total kWh</small></div>
           <div class="c"><div class="n red">${num(t.wasted)}</div><small>Wasted kWh</small></div>
           <div class="c"><div class="n amber">₹${num(t.cost)}</div><small>Waste Cost</small></div></div></div></div>
-      ${wifiCard()}
+      ${sensorCards()}
       <h2 class="h2">Buildings</h2>
       ${C.BUILDINGS.map(b => { const d = S.derived.building(b); return `<div class="bld glass"><h3>${b.name}</h3>${meter('Occupancy', d.occ, d.occ)}${meter('Energy Consumption', d.energy, d.energy / 3)}${meter('Waste', d.waste, d.waste * 2)}<div class="meta"><span>${I('house', 16)}${b.rooms} rooms</span><span>${b.floors} floors</span></div></div>`; }).join('')}
       <div class="periods">${C.BASE.periods.map(p => { const kwh = p.kwh; return `<div class="per glass ${p.tone}"><div class="k">${I(p.icon, 14)}<span>${p.label}</span></div><div class="v">${num(kwh)}</div><div class="u">kWh</div><div class="cost"><b>₹${num(kwh * C.TARIFF)}</b>cost</div></div>`; }).join('')}</div>
@@ -87,16 +91,7 @@ window.V = (function () {
       ? `<div class="btns">${a.status === 'pending' ? `<button class="abtn ack" data-act="ack" data-id="${a.id}">${I('eye', 15)}Acknowledge</button>` : ''}<button class="abtn res" data-act="resolve" data-id="${a.id}">${I('circle-check', 15)}Resolve</button></div>` : '';
     return `<div class="al glass ${a.status}${guardView ? ' g' : ''}" data-id="${a.id}"><div class="top"><h3>${esc(a.room)}</h3><span class="st ${a.status}">${a.status}</span></div>
       <div class="loc">${esc(loc)}</div>${guardView ? '' : `<div class="by">Guard: ${esc(a.guard)} • ${clock(a.createdAt)}</div>`}
-      <div class="msg">${esc(a.msg || MSG)}</div>${a.wifi ? `<div class="wf">${I('wifi', 13)}<span>${esc(a.wifi)}</span></div>` : ''}${guardView ? `<div class="foot2"><time>${clock(a.createdAt)}</time>${btns}</div>` : ''}</div>`;
-  }
-
-  function academic() {
-    const unresolved = S.q.academic().filter(S.isActive);
-    const g = C.GUARDS[C.ACADEMIC];
-    return `<h2 class="h2 sm" style="margin-top:6px">${I('shield-check', 18)}Guard-to-Floor Mapping</h2>
-      <div class="map glass"><h3>${C.ACADEMIC}</h3>${Object.keys(g).map(f => `<div class="r"><b style="font-weight:500">${f}</b><span>${I('user', 15)}${g[f]}</span></div>`).join('')}</div>
-      <div class="sec" style="margin-top:20px"><h2>${I('zap', 17)}HVAC Alerts (${unresolved.length})</h2></div>
-      ${unresolved.length ? unresolved.map(a => alertCard(a, 'admin')).join('') : `<div class="empty glass">No alerts yet.</div>`}`;
+      <div class="msg">${esc(a.msg || MSG)}</div>${a.ev ? `<div class="wf">${I(a.ev.kind === 'tof' ? 'scan-line' : 'wind', 13)}<span>${esc(a.ev.text)}</span></div>` : a.wifi ? `<div class="wf">${I('wifi', 13)}<span>${esc(a.wifi)}</span></div>` : ''}${guardView ? `<div class="foot2"><time>${clock(a.createdAt)}</time>${btns}</div>` : ''}</div>`;
   }
 
   function alerts() {
@@ -113,17 +108,18 @@ window.V = (function () {
       <div class="two"><div class="kpi glass"><div class="k"><span style="color:var(--red)">${I('triangle-alert', 17)}</span>Avoidable Waste</div><div class="v" style="color:var(--red)">${num(avoid)}<small>kWh</small></div><div class="s">This month</div></div>
       <div class="kpi glass"><div class="k"><span style="color:var(--green)">${I('indian-rupee', 17)}</span>Total Savings</div><div class="v" style="color:var(--green)">₹${num(B.savings)}</div><div class="s">This month</div></div></div>
       <div class="co2 glass"><h3>CO₂ Impact</h3>${meter('Monthly CO₂', String(co2.monthly), co2.monthly / 150, 'emerald')}${meter('Avoidable CO₂', String(co2.avoidable), co2.avoidable / 30, 'red')}${meter('Saved CO₂', String(co2.saved), 100, 'green')}</div>
-      <button class="det" data-act="open-wifi">${I('thermometer', 22)}<span><b>HVAC Waste Detection</b><small>Wi-Fi occupancy engine monitoring ${C.BUILDINGS.reduce((n, b) => n + b.rooms, 0)} rooms in real-time</small></span><span class="radio"></span></button>`;
+      <button class="det" data-act="open-class">${I('wind', 22)}<span><b>Classroom HVAC Waste Detection</b><small>CO\u2082 sensors and door counters monitoring ${C.CLASS_ROOMS.length} classrooms in real-time</small></span><span class="radio"></span></button>
+      <button class="det" data-act="open-wifi">${I('thermometer', 22)}<span><b>Hostel HVAC Waste Detection</b><small>Wi-Fi occupancy engine monitoring hostel rooms in real-time</small></span><span class="radio"></span></button>`;
   }
 
   /* ---------- guard ---------- */
   function guard() {
-    const list = S.q.academic().filter(S.isActive), pend = S.q.pending().length;
+    const list = S.q.active(), pend = S.q.pending().length;
     return `<div class="stats3">
         <div class="stat glass amber"><div class="k">${I('clipboard-list', 15)}<span>Pending<br>Tasks</span></div><div class="v">${pend}</div></div>
         <div class="stat glass red"><div class="k">${I('thermometer', 15)}<span>HVAC Alerts</span></div><div class="v">${list.length}</div></div>
         <div class="stat glass green"><div class="k">${I('circle-check', 15)}<span>Completed<br>Today</span></div><div class="v">${S.q.completedToday()}</div></div></div>
-      <div class="h3g">${I('zap', 16)}Academic HVAC Alerts${pend ? ` <span class="n">(${pend})</span>` : ''}</div>
+      <div class="h3g">${I('zap', 16)}HVAC Alerts${pend ? ` <span class="n">(${pend})</span>` : ''}</div>
       ${list.length ? list.map(a => alertCard(a, 'guard')).join('') : `<div class="empty glass">${I('circle-check', 18)}No HVAC alerts. All rooms clear.</div>`}
       <div class="h3g" style="margin-top:24px">Quick Actions</div>
       <div class="qa"><button data-act="qa" data-q="inspect">${I('eye', 18)}Inspect Floor</button><button data-act="qa" data-q="report">${I('camera', 18)}Report Issue</button><button data-act="qa" data-q="routes">${I('route', 18)}View Routes</button><button data-act="qa" data-q="map">${I('map', 18)}Floor Map</button></div>`;
@@ -145,5 +141,5 @@ window.V = (function () {
       <h2 class="h2 sm">Hourly Occupancy Trend</h2>${trend()}`;
   }
 
-  return { login, header, tabs, overview, academic, alerts, reports, guard, student, alertCard, esc, num, clock, MSG, ROLES };
+  return { login, header, tabs, overview, alerts, reports, guard, student, alertCard, esc, num, clock, MSG, ROLES };
 })();
