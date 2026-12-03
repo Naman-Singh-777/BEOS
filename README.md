@@ -86,6 +86,18 @@ HTTP mode polls your URL and adds `?since=<last timestamp>`. WebSocket mode list
 
 The server must allow cross-origin requests (CORS). If the site is served over HTTPS, the endpoint must be HTTPS too.
 
+## Live sensors (ESP32 over Wi-Fi)
+
+```
+ESP32 in each room --POST every 30 s--> relay (relay/server.js, HTTPS) <--poll every 2-10 s-- the web app (Wi-Fi > Live > HTTP)
+```
+
+1. **Relay.** Deploy `relay/` anywhere that runs Node (Render web service: root directory `relay`, start command `node server.js`). Set `INGEST_KEY` (and optionally `READ_KEY`). Check `https://<relay>/nodes` to see which rooms are reporting.
+2. **Node.** Open `esp32/twinergy_node/twinergy_node.ino`, set the Wi-Fi name and password, `ROOM`, `RELAY_URL`, `API_KEY` and `SALT`, and flash one board per room. When it gets power it joins the Wi-Fi, counts the devices on that access point and posts the result. MACs are hashed on the chip.
+3. **App.** Wi-Fi tab, Live, choose HTTP, enter `https://<relay>/feed` (add `?key=<READ_KEY>` if you set one), start.
+
+A node sends one blank row when it hears nobody. That is how the model learns a room is empty, so do not drop it. Set `HVAC_PIN` to read a real AC signal, otherwise the node reports the AC as on. The ESP32 only hears 2.4 GHz devices on its access point's channel.
+
 ## Run locally
 
 ```
