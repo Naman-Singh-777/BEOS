@@ -40,7 +40,7 @@ window.V = (function () {
       <div id="rm-err">${err}</div><button class="cta" data-act="room-go" ${a.busy ? 'disabled' : ''}>${a.busy ? 'Checking...' : 'Show my block'}</button></div>
       ${(u.allowedRoles || []).length > 1 ? `<button class="themebtn" data-act="switch">${I('user', 18)}<span>Switch role</span></button>` : ''}
       <button class="themebtn" data-act="logout">${I('log-out', 18)}<span>Sign out</span></button>${foot(dark)}</div>`;
-    return `<div class="login">${brand()}<div class="signed">${I('user', 16)}<span>Signed in as <b>${esc(u.email)}</b></span><button class="linkbtn" data-act="logout">Not you?</button></div>
+    return `<div class="login">${brand()}<div class="signed">${I('user', 16)}<span>Signed in as <b>${esc(u.email)}</b></span><button class="linkbtn" data-act="logout">Change account</button></div>
       <div class="lbl">Select Role</div>
       <div class="roles">${allowed.map(role => `<button class="role ${a.sel === role.id ? 'sel' : ''}" data-act="role" data-role="${role.id}" aria-pressed="${a.sel === role.id}">${I(role.icon, 26, 'lead')}<span class="t"><b>${role.name}</b><small>${role.sub}</small></span><span class="radio"></span></button>`).join('')}</div>
       ${err}<button class="cta" data-act="cta" ${a.sel && !a.busy ? '' : 'disabled'}>${a.busy ? 'Please wait...' : r ? 'Continue as ' + r.label : 'Select a role to continue'}</button>${foot(dark)}</div>`;
