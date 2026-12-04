@@ -36,8 +36,8 @@ test('who gets which email', () => {
 });
 test('the messages say what was asked for, in plain words', () => {
   const rc = Object.fromEntries(N.recipients(pub(), roster(), blockOf).map(r => [r.email[0], r])), M = k => N.compose(rc[k], pub());
-  assert.match(M('a').text, /Please turn off the lights and AC when you leave the room\./); assert.match(M('a').text, /^Hi Asha,/); assert.match(M('a').text, /Room 101 was empty on 31 May 2026/); assert.match(M('a').text, /6 of the last 30 days/); assert.match(M('a').text, /repeat offender/);
-  assert.match(M('d').text, /Please turn off the lights and AC when you leave the room\./); assert.match(M('d').text, /watch list/);
+  assert.match(M('a').text, /Please turn off the lights and AC when you leave the room\./); assert.match(M('a').text, /^Hi Asha,/); assert.match(M('a').text, /Room 101 was empty on 31 May 2026/); assert.ok(!/of the last/.test(M('a').text), 'no day counts'); assert.match(M('a').text, /repeat offender/);
+  assert.match(M('d').text, /Please turn off the lights and AC when you leave the room\./); assert.match(M('d').text, /watch list/); assert.ok(!/of the last/.test(M('d').text));
   assert.ok(M('b').text.includes('PLEASE SAVE ELECTRICITY AND SWITCH OFF LIGHTS AND ACS WHEN U LEAVE THE ROOM.')); assert.ok(M('e').text.includes(N.SAVE_LINE));
   const n = M('f').text; assert.match(n, /about 150 units a day/); assert.match(n, /up to 224 units a day/); assert.match(n, /about 74 units \(₹740\) under that every day/); assert.match(n, /keep it up/);
   for (const k of 'abdef') { const m = M(k); assert.ok(m.subject && m.text && m.html); assert.ok(!/estimat/i.test(m.text + m.subject), 'no estimate wording'); assert.ok(!/[—–]/.test(m.text + m.subject + m.html), 'no dashes'); assert.ok(!/<script/i.test(m.html)); }
@@ -121,21 +121,43 @@ test('only administrators can see or run reminders', async () => {
     const adm = await t.as('nsingh1_be23@thapar.edu', 'admin'), stu = await t.as('asha@thapar.edu');
     assert.equal((await t.call('GET', '/api/admin/notify')).s, 401); assert.equal((await t.call('GET', '/api/admin/notify', { jar: stu })).s, 403); assert.equal((await t.call('POST', '/api/admin/notify/run', { jar: stu, body: {} })).s, 403);
     assert.equal((await t.call('POST', '/api/admin/notify/run', { jar: adm, body: {} })).s, 409, 'nothing published yet');
-    await t.call('POST', '/api/admin/publish', { jar: adm, body: { results: fullPub() } });
-    assert.equal((await t.call('POST', '/api/admin/notify/run', { jar: adm, body: { slot: 7 } })).s, 400);
+    await t.call('POST', '/api/admin/publish', { jar: adm, body: { results: fullPub() } }); await t.app.notify.idle();
+    const first = t.sent.length; assert.ok(t.sent.some(m => m.to === 'asha@thapar.edu') && first >= 1, 'the first message goes out as soon as results are published');
+    assert.equal((await t.call('POST', '/api/admin/notify/run', { jar: adm, body: { slot: 7 } })).s, 400); t.clock.t += 600000;
     const r = await t.call('POST', '/api/admin/notify/run', { jar: adm, body: { slot: 'due' } }); assert.equal(r.s, 202); await t.app.notify.idle();
-    const st = (await t.call('GET', '/api/admin/notify?email=asha@thapar.edu', { jar: adm })).j; assert.equal(st.published, true); assert.equal(st.recent.length, 1); assert.equal(st.preview.kind, 'repeat_empty');
-    assert.deepEqual(t.sent.map(m => m.to), ['asha@thapar.edu'], 'at 9:00 only the repeat offender in an empty room is mailed');
+    const st = (await t.call('GET', '/api/admin/notify?email=asha@thapar.edu', { jar: adm })).j; assert.equal(st.published, true); assert.ok(st.recent.length >= 1); assert.equal(st.preview.kind, 'repeat_empty');
+    assert.equal(t.sent.length, first, 'a student is not mailed twice within minutes');
   } finally { await t.close(); }
 });
 test('the scheduler endpoint needs the token and runs only the slot that is open', async () => {
   const t = await boot();
   try {
-    const adm = await t.as('nsingh1_be23@thapar.edu', 'admin'); await t.call('POST', '/api/admin/publish', { jar: adm, body: { results: fullPub() } });
+    const adm = await t.as('nsingh1_be23@thapar.edu', 'admin'); t.clock.t = ist(DAY, 4, 0); await t.call('POST', '/api/admin/publish', { jar: adm, body: { results: fullPub() } }); await t.app.notify.idle(); const base = t.sent.length;
     assert.equal((await t.call('POST', '/api/notify/tick')).s, 401); assert.equal((await t.call('POST', '/api/notify/tick', { headers: { authorization: 'Bearer wrong-wrong-wrong-wrong' } })).s, 401);
     const ok = { authorization: 'Bearer a-long-enough-token-value' };
-    t.clock.t = ist(DAY, 13, 0); const closed = await t.call('POST', '/api/notify/tick', { headers: ok }); assert.equal(closed.s, 202); assert.equal(closed.j.started, false); await t.app.notify.idle(); assert.equal(t.sent.length, 0);
-    t.clock.t = ist(DAY, 9, 30); const open = await t.call('POST', '/api/notify/tick', { headers: ok }); assert.deepEqual(open.j, { started: true, slots: [0] }); await t.app.notify.idle(); assert.deepEqual(t.sent.map(m => m.to), ['asha@thapar.edu']);
+    t.clock.t = ist(DAY, 13, 0); const closed = await t.call('POST', '/api/notify/tick', { headers: ok }); assert.equal(closed.s, 202); assert.equal(closed.j.started, false); await t.app.notify.idle(); assert.equal(t.sent.length, base);
+    t.clock.t = ist(DAY, 9, 30); const open = await t.call('POST', '/api/notify/tick', { headers: ok }); assert.deepEqual(open.j, { started: true, slots: [0] }); await t.app.notify.idle(); assert.deepEqual(t.sent.slice(base).map(m => m.to), ['asha@thapar.edu']);
   } finally { await t.close(); }
   const off = await boot({ notifyToken: '' }); try { assert.equal((await off.call('POST', '/api/notify/tick', { headers: { authorization: 'Bearer x' } })).s, 404, 'no token set, no endpoint'); } finally { await off.close(); }
+});
+
+test('the Gmail sender gets a token, then posts a base64url MIME message from the configured account', async () => {
+  const calls = [], fetchImpl = async (u, i) => { calls.push([u, i]); return u.includes('oauth2') ? { ok: true, json: async () => ({ access_token: 'tok', expires_in: 3600 }) } : { ok: true, json: async () => ({ id: 'm1' }) }; };
+  assert.equal(N.gmailSender({}, fetchImpl), null, 'no credentials, no sender');
+  const send = N.gmailSender({ GMAIL_CLIENT_ID: 'id', GMAIL_CLIENT_SECRET: 'sec', GMAIL_REFRESH_TOKEN: 'ref' }, fetchImpl);
+  assert.equal(send.from, 'wifi.administrator@gmail.com');
+  assert.equal(await send({ to: 'x@thapar.edu', subject: 'Please save electricity \u20b9', text: 'Hello there', html: '<p>Hello there</p>' }), 'm1'); await send({ to: 'y@thapar.edu', subject: 's', text: 't', html: 'h' });
+  assert.equal(calls.filter(c => c[0].includes('oauth2')).length, 1, 'the access token is reused');
+  const tokenBody = new URLSearchParams(calls[0][1].body); assert.equal(tokenBody.get('grant_type'), 'refresh_token'); assert.equal(tokenBody.get('refresh_token'), 'ref');
+  const post = calls[1]; assert.match(post[0], /gmail\.googleapis\.com\/gmail\/v1\/users\/me\/messages\/send$/); assert.equal(post[1].headers.Authorization, 'Bearer tok');
+  const raw = JSON.parse(post[1].body).raw; assert.ok(!/[+/=]/.test(raw), 'base64url'); const mime = Buffer.from(raw.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
+  assert.match(mime, /^From: Twinergy <wifi\.administrator@gmail\.com>/); assert.match(mime, /\r\nTo: x@thapar\.edu\r\n/); assert.match(mime, /Subject: =\?UTF-8\?B\?/); assert.match(mime, /multipart\/alternative/);
+  const parts = mime.split(/--twinergy_\w+/).filter(p => p.includes('base64')); assert.equal(Buffer.from(parts[0].split('\r\n\r\n')[1].replace(/\s+/g, ''), 'base64').toString(), 'Hello there');
+  const bad = N.gmailSender({ GMAIL_CLIENT_ID: 'id', GMAIL_CLIENT_SECRET: 'sec', GMAIL_REFRESH_TOKEN: 'ref' }, async () => ({ ok: false, status: 400 })); await assert.rejects(bad({ to: 'a@b.c', subject: 's', text: 't', html: 'h' }), /refused/);
+});
+test('publishing sends everyone one message at once, and the next slot does not repeat it', async () => {
+  const { n, sent, clock } = mk(); clock.t = ist(DAY, 8, 0);
+  const r = await n.onPublish(); assert.equal(r.failed, 0); assert.equal(sent.length, 7, 'every student in a labelled block');
+  assert.equal(Object.keys(kinds()).length, 7); clock.t = ist(DAY, 9, 5); await n.tick(); assert.equal(sent.length, 7, 'nothing again within the gap');
+  clock.t = ist(DAY, 14, 5); await n.tick(); assert.ok(sent.length > 7, 'later slots carry on'); await n.onPublish(); const after = sent.length; await n.onPublish(); assert.equal(sent.length, after, 'publishing twice in a day does not mail twice');
 });

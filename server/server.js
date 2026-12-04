@@ -14,7 +14,7 @@ const http = require('node:http'), fs = require('node:fs'), path = require('node
 const { createNotifier } = require('./notify.js');
 
 const ROOT = path.join(__dirname, '..');
-const DEFAULT_ADMINS = ['nsingh1_be23@thapar.edu', 'akansal_be23@thapar.edu', 'ananyasingh1852004@gmail.com'];
+const DEFAULT_ADMINS = ['nsingh1_be23@thapar.edu', 'akansal_be23@thapar.edu', 'ananyasingh1852004@gmail.com', 'wifi.administrator@gmail.com'];
 const FLOORS = 8, PER_FLOOR = 58, BLOCK = 8, BLOCKS = Math.ceil(PER_FLOOR / BLOCK), MAX_PER_ROOM = 4;
 const STATIC_OK = new Set(['index.html', 'manifest.webmanifest', 'sw.js', 'css', 'js', 'vendor', 'fonts', 'assets', 'models', 'sample-data']);
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.webmanifest': 'application/manifest+json',
@@ -279,6 +279,7 @@ function createApp(opts = {}) {
       if (m === 'GET') return send(req, res, 200, { published: db.published ? { publishedAt: db.published.publishedAt, by: db.published.by, from: db.published.from, to: db.published.to, demo: db.published.demo, blocks: db.published.blocks.length } : null });
       only('POST'); const b = await readJson(req, 2 * 1024 * 1024), clean = cleanPublish(b.results);
       db.published = Object.assign(clean, { publishedAt: Date.now(), by: s.user.email }); save();
+      notifier.onPublish().catch(e => console.error('reminders:', e && e.message));                 // the first messages go out now
       return send(req, res, 200, { ok: true, publishedAt: db.published.publishedAt, blocks: clean.blocks.length });
     }
     if (p === '/api/admin/issues') {
@@ -366,6 +367,6 @@ function createApp(opts = {}) {
 module.exports = { createApp, blockOf, DEFAULT_ADMINS, hashPassword, loadRoster, parseCsv };
 if (require.main === module) {
   const app = createApp(), port = +process.env.PORT || 8080;
-  if (process.env.NOTIFY_AUTO === '1') setInterval(() => app.notify.tick().catch(e => console.error('reminders:', e && e.message)), 60e3).unref();
+  if (process.env.NOTIFY_AUTO !== '0') setInterval(() => app.notify.tick().catch(e => console.error('reminders:', e && e.message)), 60e3).unref();
   app.server.listen(port, process.env.HOST || '0.0.0.0', () => console.log(`Twinergy on http://localhost:${port}` + (app.cfg.clientId ? '' : ' (GOOGLE_CLIENT_ID not set: Google sign-in is off)') + (app.cfg.devLogin ? ' [DEV LOGIN ON]' : '')));
 }

@@ -6,10 +6,13 @@
  *   Normal block                      : how much the block saved each day, and to keep it up, once a day (19:00)
  * Times are India time. Nothing leaves the server unless MAIL_PROVIDER is set up AND the address is in MAIL_ALLOWLIST;
  * everything else is only written to the outbox log. Settings (environment):
- *   RESEND_API_KEY, MAIL_FROM   send through Resend's HTTPS API (Render's free plan blocks SMTP)
+ *   GMAIL_CLIENT_ID (or GOOGLE_CLIENT_ID), GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN, GMAIL_USER
+ *                               send from a Gmail account through the Gmail API over HTTPS (default sender wifi.administrator@gmail.com)
+ *   RESEND_API_KEY, MAIL_FROM   or send through Resend's HTTPS API (Render's free plan blocks SMTP, so both use HTTPS)
  *   MAIL_ALLOWLIST              comma list of addresses that may receive real mail, or * for everyone (default: the administrators)
  *   NOTIFY_TOKEN                lets a scheduler call POST /api/notify/tick (Authorization: Bearer <token>)
- *   NOTIFY_AUTO=1               checks the clock every minute inside the server (needs a host that stays awake) */
+ *   NOTIFY_AUTO=0               turns off the clock check that runs every minute inside the server (on by default)
+ * When results are published, every student in a labelled block gets a first message straight away. The time slots follow. */
 'use strict';
 
 const SLOT_HOURS = [9, 14, 19];                                   // India time
@@ -18,6 +21,7 @@ const EMPTY_BELOW = 10;                                           // a room occu
 const GRACE_MIN = 180;                                            // a slot still runs if the clock check comes this late
 const TZ_MIN = 330;                                               // India time is UTC+5:30
 const KEEP_DAYS = 14;
+const GAP_MIN = 150;                                              // one student never gets two messages closer than this
 const SIGN = 'Twinergy\nCoE | DSAI, Thapar Institute';
 const SAVE_LINE = 'PLEASE SAVE ELECTRICITY AND SWITCH OFF LIGHTS AND ACS WHEN U LEAVE THE ROOM.';
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -57,11 +61,11 @@ function compose(rc, pub) {
   if (rc.kind === 'repeat_empty') {
     subject = 'Please turn off the lights and AC when you leave your room';
     paras = [`Room ${rc.room} was empty on ${day}. Please turn off the lights and AC when you leave the room.`,
-      `Your block used more electricity per room than the typical block on ${rc.flags} of the last ${w} days, which puts it on the repeat offender list. Switching off when you step out is the quickest way to change that.`];
+      `Your block has used more electricity per room than the typical block on too many days lately, which puts it on the repeat offender list. Switching off when you step out is the quickest way to change that.`];
   } else if (rc.kind === 'watch_empty') {
     subject = 'Please turn off the lights and AC when you leave your room';
     paras = [`Room ${rc.room} was empty on ${day}. Please turn off the lights and AC when you leave the room.`,
-      `Your block used more electricity per room than the typical block on ${rc.flags} of the last ${w} days, so it is on the watch list. A few small habits will keep it off the repeat offender list.`];
+      `Your block has used more electricity per room than the typical block on several days lately, so it is on the watch list. A few small habits will keep it off the repeat offender list.`];
   } else if (rc.kind === 'alert_all') {
     subject = 'Please save electricity'; paras = [SAVE_LINE];
   } else {
@@ -88,21 +92,53 @@ function resendSender(env) {
   };
 }
 
+/** Gmail API over HTTPS: a refresh token gives an access token, then users.messages.send takes the raw message (base64url). */
+const b64url = b => Buffer.from(b).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const encWord = t => (/^[\x20-\x7e]*$/.test(t) ? t : '=?UTF-8?B?' + Buffer.from(t, 'utf8').toString('base64') + '?=');
+const wrap64 = t => Buffer.from(t, 'utf8').toString('base64').replace(/.{76}/g, '$&\r\n');
+function mimeMessage(from, m) {
+  const bd = 'twinergy_' + Math.random().toString(36).slice(2, 12);
+  return [`From: ${encWord('Twinergy')} <${from}>`, `To: ${m.to}`, `Subject: ${encWord(m.subject)}`, 'MIME-Version: 1.0', `Content-Type: multipart/alternative; boundary="${bd}"`, '',
+    `--${bd}`, 'Content-Type: text/plain; charset="UTF-8"', 'Content-Transfer-Encoding: base64', '', wrap64(m.text), `--${bd}`, 'Content-Type: text/html; charset="UTF-8"', 'Content-Transfer-Encoding: base64', '', wrap64(m.html), `--${bd}--`, ''].join('\r\n');
+}
+function gmailSender(env, fetchImpl) {
+  const id = env.GMAIL_CLIENT_ID || env.GOOGLE_CLIENT_ID, secret = env.GMAIL_CLIENT_SECRET, refresh = env.GMAIL_REFRESH_TOKEN, user = env.GMAIL_USER || 'wifi.administrator@gmail.com';
+  if (!id || !secret || !refresh) return null;
+  const f = fetchImpl || ((u, i) => fetch(u, i)); let tok = null, exp = 0;
+  const token = async () => {
+    if (tok && Date.now() < exp - 60000) return tok;
+    const r = await f('https://oauth2.googleapis.com/token', { method: 'POST', signal: AbortSignal.timeout(15000), headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ client_id: id, client_secret: secret, refresh_token: refresh, grant_type: 'refresh_token' }).toString() });
+    if (!r.ok) throw new Error('Google refused the mail sign-in (' + r.status + ')');
+    const j = await r.json(); tok = j.access_token; exp = Date.now() + (j.expires_in || 3600) * 1000; return tok;
+  };
+  const send = async m => {
+    const r = await f('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', { method: 'POST', signal: AbortSignal.timeout(20000),
+      headers: { Authorization: 'Bearer ' + await token(), 'Content-Type': 'application/json' }, body: JSON.stringify({ raw: b64url(mimeMessage(user, m)) }) });
+    if (r.status === 401) tok = null;
+    if (!r.ok) throw new Error('Gmail answered ' + r.status);
+    return (await r.json()).id;
+  };
+  send.from = user; return send;
+}
+
 function createNotifier(o) {
-  const env = o.env || process.env, sendMail = o.sendMail !== undefined ? o.sendMail : resendSender(env), now = o.now || Date.now, tz = o.tz != null ? o.tz : TZ_MIN, pause = o.pauseMs != null ? o.pauseMs : 120;
+  const env = o.env || process.env, sendMail = o.sendMail !== undefined ? o.sendMail : gmailSender(env, o.fetch) || resendSender(env), now = o.now || Date.now, tz = o.tz != null ? o.tz : TZ_MIN, pause = o.pauseMs != null ? o.pauseMs : 120;
   const raw = o.allowlist || (env.MAIL_ALLOWLIST ? env.MAIL_ALLOWLIST.split(',') : o.admins), all = raw.map(s => String(s).trim().toLowerCase()).includes('*'), allow = new Set(raw.map(s => String(s).trim().toLowerCase()).filter(Boolean));
   const log = () => (o.db().mailLog || (o.db().mailLog = {}));
   let running = null;
   const counts = rcs => rcs.reduce((a, r) => { if (r.kind) a[r.kind] = (a[r.kind] || 0) + 1; return a; }, {});
 
-  async function execute(slots, force) {
+  async function execute(slots, force, first) {
     const db = o.db(), pub = db.published; if (!pub) return { error: 'Nothing has been published yet.' };
     const t = now(), today = istDate(t, tz), res = { date: today, slots, sent: 0, outbox: 0, held: 0, skipped: 0, failed: 0 }, L = log();
     const rcs = recipients(pub, o.roster().map, o.blockOf).filter(r => r.kind);
-    for (const slot of slots) for (const rc of rcs) {
-      if (!SLOTS_BY_KIND[rc.kind].includes(slot)) continue;
-      const key = `${today}|${slot}|${rc.email}`, prev = L[key];
+    const lastMail = new Map(); for (const k of Object.keys(L)) { const e = L[k]; if (e.status !== 'failed' && (lastMail.get(e.to) || 0) < e.at) lastMail.set(e.to, e.at); }
+    for (const slot of first ? [-1] : slots) for (const rc of rcs) {
+      if (!first && !SLOTS_BY_KIND[rc.kind].includes(slot)) continue;
+      const key = `${today}|${first ? 'P' : slot}|${rc.email}`, prev = L[key];
       if (prev && prev.status !== 'failed' && !force) { res.skipped++; continue; }
+      if (!force && (lastMail.get(rc.email) || 0) && t - lastMail.get(rc.email) < GAP_MIN * 60000 && t > lastMail.get(rc.email)) { res.skipped++; continue; }
       const m = compose(rc, pub), entry = { at: t, slot, to: rc.email, room: rc.room, kind: rc.kind, subject: m.subject, status: 'outbox' };
       if (!all && !allow.has(rc.email)) entry.status = 'held';
       else if (sendMail) {
@@ -122,6 +158,12 @@ function createNotifier(o) {
     running = execute(slots, !!(opts && opts.force)).finally(() => { running = null; });
     return running;
   }
+  /** right after results are published: everyone in a labelled block gets their message once now, the time slots carry on from there */
+  function onPublish() {
+    const prior = running || Promise.resolve();
+    running = prior.catch(() => {}).then(() => execute([], false, true)).finally(() => { running = null; });
+    return running;
+  }
   const tick = () => run({});
   function status(email) {
     const pub = o.db().published, L = log(), rcs = pub ? recipients(pub, o.roster().map, o.blockOf) : [];
@@ -130,7 +172,7 @@ function createNotifier(o) {
     if (email) { const rc = rcs.find(r => r.email === String(email).trim().toLowerCase()); out.preview = rc ? Object.assign({ kind: rc.kind, slots: (SLOTS_BY_KIND[rc.kind] || []).map(i => out.slots[i]) }, compose(rc, pub)) : null; }
     return out;
   }
-  return { run, tick, status, idle: () => running || Promise.resolve(), dueSlots: t => dueSlots(t == null ? now() : t, tz) };
+  return { run, tick, onPublish, status, idle: () => running || Promise.resolve(), dueSlots: t => dueSlots(t == null ? now() : t, tz) };
 }
 
-module.exports = { createNotifier, compose, recipients, kindOf, dueSlots, istDate, SLOT_HOURS, SLOTS_BY_KIND, EMPTY_BELOW, SAVE_LINE, resendSender };
+module.exports = { createNotifier, compose, recipients, kindOf, dueSlots, istDate, SLOT_HOURS, SLOTS_BY_KIND, EMPTY_BELOW, SAVE_LINE, resendSender, gmailSender, mimeMessage };

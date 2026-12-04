@@ -10,12 +10,12 @@ const wins = occupiedParts => { const w = []; for (const room of ['101', '102', 
 const run = (parts, units) => E.analyze({ summary: { windowMin: 5 }, wins: wins(parts) }, { daily: { [day]: units }, days: [day], gran: 'day' }, { rate: C.RATE_INR, N: C.HOSTEL_A.rooms, perFloor: 58, floors: 8, blockSize: 8, minMin: 15, ratedMax: C.BASELINE_UNITS });
 const own = r => r.entries.find(e => e.own && e.floor === 1);
 
-test('settings are the agreed ones', () => { assert.equal(C.RATE_INR, 10); assert.equal(C.BASELINE_UNITS, 28); assert.equal(C.HOSTEL_A.rooms, 464); });
+test('settings are the agreed ones', () => { assert.equal(C.RATE_INR, 10); assert.equal(C.BASELINE_UNITS, undefined); assert.equal(C.HOSTEL_A.rooms, 464); });
 test('a block occupied all day wastes nothing', () => { const r = run([1, 1, 1, 1], 4640); assert.equal(own(r).waste, 0); assert.equal(own(r).flag, false); });
 test('empty rooms that still draw the full share waste units', () => { const r = run([1, 0, 0, 0], 4640); const e = own(r); assert.ok(e.waste > 0); assert.ok(e.waste <= 8 * (4640 / 464) + 1e-6); assert.ok(Math.abs(e.rupees - e.waste * 10) < 1e-6); });
 test('waste never negative and never above what the block used', () => { for (const parts of [[0, 0, 0, 0], [1, 0, 1, 0], [1, 1, 1, 0]]) { const e = own(run(parts, 3000)); assert.ok(e.waste >= 0 && e.waste <= 8 * (3000 / 464) + 1e-6); } });
 test('more empty time never means less waste', () => { const a = own(run([1, 1, 1, 0], 4000)).waste, b = own(run([1, 0, 0, 0], 4000)).waste; assert.ok(b >= a); });
-test('baseline is capped at 28 units a room a day', () => { const r = run([1, 0, 0, 0], 464 * 40); assert.ok(r.baselineDay <= 28 + 1e-9); });
+test('the baseline is the most a room used in a day in the bill, not a fixed number', () => { const r = run([1, 0, 0, 0], 464 * 40); assert.ok(Math.abs(r.baselineDay - 40) < 1e-9); const q = run([1, 0, 0, 0], 464 * 12); assert.ok(Math.abs(q.baselineDay - 12) < 1e-9); });
 
 /* ---------- behaviour labels (from the block bill) ---------- */
 J('offenders.js');
@@ -40,7 +40,7 @@ test('the published result carries the label, flag dates, streak, average use an
   const r = withOff(), p = E.pubData(r), b = (f, k) => p.blocks.find(x => x.f === f && x.b === k);
   assert.equal(p.blocks.length, 64);
   const x = b(3, 5); assert.equal(x.c, 'repeat'); assert.equal(x.od, 7); assert.equal(x.ks, true); assert.deepEqual(x.fd.map(d => +d.slice(8)), [4, 8, 9, 10, 13, 25, 28]);
-  assert.equal(x.cap, 28 * 8); assert.equal(b(1, 8).cap, 28 * 2);
+  assert.equal(x.cap, +(r.baselineDay * 8).toFixed(1)); assert.equal(b(1, 8).cap, +(r.baselineDay * 2).toFixed(1));
   assert.ok(x.u > 0 && x.u < x.cap, String(x.u)); assert.equal(x.u, +r.off.byUnit['F3-B5'].avg_units_per_day.toFixed(1));
   assert.deepEqual(p.win, { from: '2026-05-02', to: '2026-05-31', days: 30 }); assert.deepEqual(p.fault, []);
   assert.equal(p.occ.date, r.cols.to); assert.ok(Object.keys(p.occ.rooms).length > 400); Object.values(p.occ.rooms).forEach(v => assert.ok(v >= 0 && v <= 100));

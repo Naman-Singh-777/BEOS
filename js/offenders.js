@@ -113,20 +113,23 @@ window.Offenders = (function () {
     const o = opts || {}, c = conf(o.config), U = UNITS[o.unit || 'block'], cap = o.cap != null ? o.cap : c.HARD_CAP_PER_ROOM;
     const log = o.log === undefined ? m => console.warn('Offenders: ' + m) : (o.log || (() => {})), skipped = [];
     return normalise(records, U, log, skipped, null).filter(r => r.per - cap > EPS)
-      .map(r => ({ date: r.date, unit: r.unit, [U.id]: r.unit, floor: r.floor, units: r.units, room_count: r.size, units_per_room: r.per, limit: cap * r.size, over_by: r.units - cap * r.size }))
+      .map(r => ({ date: r.date, unit: r.unit, [U.id]: r.unit, floor: r.floor, rooms: r.rooms, units: r.units, room_count: r.size, units_per_room: r.per, limit: cap * r.size, over_by: r.units - cap * r.size }))
       .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : b.units_per_room - a.units_per_room));
   }
 
   const csvCell = v => { const s = String(v); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-  /** per-block table as CSV: Block, Floor, flags_in_window, label, flagged_dates, consecutive_flag_streak */
+  /** "2026-05-22" as "22 May 2026 (Fri)". A bare ISO date is turned into a number by Excel and shows as ##### in a narrow column; this stays text. */
+  const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const pretty = iso => { const n = dayNo(iso), d = new Date(n * 864e5); return `${+iso.slice(8, 10)} ${MON[+iso.slice(5, 7) - 1][0].toUpperCase() + MON[+iso.slice(5, 7) - 1].slice(1)} ${iso.slice(0, 4)} (${DOW[d.getUTCDay()]})`; };
+  /** per-block table as CSV: Block, Floor, Rooms, flags_in_window, label, flagged_dates, consecutive_flag_streak */
   function toCsv(res) {
-    const name = UNITS[res.unit || 'block'].name, head = [name, 'Floor', 'flags_in_window', 'label', 'flagged_dates', 'consecutive_flag_streak'];
-    return [head.join(',')].concat(res.blocks.map(b => [b.unit, b.floor == null ? '' : b.floor, b.flags_in_window, b.label, b.flagged_dates.join(' '), b.consecutive_flag_streak ? 'True' : 'False'].map(csvCell).join(','))).join('\n') + '\n';
+    const name = UNITS[res.unit || 'block'].name, head = [name, 'Floor', 'Rooms', 'flags_in_window', 'label', 'flagged_dates', 'consecutive_flag_streak'];
+    return [head.join(',')].concat(res.blocks.map(b => [b.unit, b.floor == null ? '' : b.floor, b.rooms || '', b.flags_in_window, b.label, b.flagged_dates.map(pretty).join('; '), b.consecutive_flag_streak ? 'True' : 'False'].map(csvCell).join(','))).join('\n') + '\n';
   }
   function capCsv(list, unit) {
     const name = UNITS[unit || 'block'].name;
-    return [[ 'Date', name, 'Floor', 'Room_Count', 'Units', 'Units_per_room', 'Limit_units' ].join(',')].concat(list.map(x => [x.date, x.unit, x.floor == null ? '' : x.floor, x.room_count, x.units, +x.units_per_room.toFixed(2), x.limit].join(','))).join('\n') + '\n';
+    return [[ 'Date', name, 'Floor', 'Rooms', 'Room_Count', 'Units', 'Units_per_room', 'Limit_units' ].join(',')].concat(list.map(x => [pretty(x.date), x.unit, x.floor == null ? '' : x.floor, x.rooms || '', x.room_count, x.units, +x.units_per_room.toFixed(2), x.limit].map(csvCell).join(','))).join('\n') + '\n';
   }
   const run = (text, opts) => detect(parseCsv(text), opts);
-  return { detect, hardCapCheck, parseCsv, parseDate, toCsv, capCsv, run, LABELS, UNITS };
+  return { detect, hardCapCheck, parseCsv, parseDate, toCsv, capCsv, pretty, run, LABELS, UNITS };
 })();

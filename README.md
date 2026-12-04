@@ -16,7 +16,7 @@ Students see only their own block of 8 rooms: electricity used, wastage, potenti
 
 Administrators get Overview, Wi-Fi, Savings, Floors, Alerts and Reports.
 
-- Savings: load the Wi-Fi occupancy file and the block bill, check the results, and press Publish to students. The page shows every block, its status, the rooms in it, and a Reminder emails card.
+- Savings: load the Wi-Fi occupancy file and the electricity bill, check the results, and press Publish to students. A bill with one row per block per day (Date, Block, Room_Count, Units_Consumed_kWh) gives the daily hostel total and the Normal, Watch and Repeat offender labels from the same file. The page lists every block with its rooms and status, and offers the block table and the over-limit days as CSV.
 - Floors: inspect a floor, report an issue, open the routes sheet and the hostel layout image.
 - Alerts: acknowledge and resolve.
 - Wi-Fi: a monitor for every room.
@@ -25,7 +25,7 @@ Twinergy is also an installable app. In Chrome or Edge use the install icon in t
 
 ## Repeat offender rules
 
-The rules live in `js/offenders.js` and read the block bill, one row per block per day (`Date`, `Floor`, `Block`, `Room_Count`, `Units`). All constants are in `window.CFG.OFFENDER` in `js/config.js`.
+The rules live in `js/offenders.js` and read the electricity bill when it has one row per block per day (`Date`, `Floor`, `Block`, `Room_Count`, `Units`). All constants are in `window.CFG.OFFENDER` in `js/config.js`.
 
 1. For each block, take its daily median over the whole file.
 2. A day is flagged when that day's units are more than 1.2 times the block's median. A tie is not a flag.
@@ -35,7 +35,7 @@ The rules live in `js/offenders.js` and read the block bill, one row per block p
 6. The consecutive flag streak is the number of flagged days in a row ending on the latest date.
 7. A separate check lists any block above 20 units per room on a day.
 
-The module can group by block or by room. Rows with a zero room count, a bad date or bad units are skipped and logged. The result holds a per-block table, a summary, the fault dates and a CSV (`Block,Floor,flags_in_window,label,flagged_dates,consecutive_flag_streak`).
+The module can group by block or by room. Rows with a zero room count, a bad date or bad units are skipped and logged. The result holds a per-block table, a summary, the fault dates and a CSV (`Block,Floor,Rooms,flags_in_window,label,flagged_dates,consecutive_flag_streak`). Dates in the CSVs are written as text with the weekday, such as `22 May 2026 (Fri)`, because Excel turns a bare `2026-05-22` into a number and shows ##### in a narrow column.
 
 ```
 node --test tests/offenders.test.js
@@ -43,29 +43,35 @@ node --test tests/offenders.test.js
 
 ## Reminder emails
 
-After you publish, the server sends three rounds a day, at 09:00, 14:00 and 19:00 India time. A room counts as empty when its occupancy on the latest day is under 10%.
+Reminders run on the server only. There is no screen for them in the app.
+
+When an administrator publishes, every student in a labelled block gets a first message straight away. After that the server sends rounds at 09:00, 14:00 and 19:00 India time. A room counts as empty when its occupancy on the latest day is under 10%. No student gets two messages within 150 minutes.
 
 - Repeat offender block and the room is empty: "please turn off lights and AC when you leave the room", three times a day.
 - Watch block and the room is empty: the same reminder, once a day.
 - Everyone else in a Watch or Repeat offender block: "PLEASE SAVE ELECTRICITY AND SWITCH OFF LIGHTS AND ACS WHEN U LEAVE THE ROOM." once a day.
-- Normal block: a note on how much electricity the block saved per day, with a request to keep it up, once a day at 19:00. Saved per day is the block's cap (28 units a room) minus its average daily units over the window, and the rupee value uses the unit rate.
+- Normal block: a note on how much electricity the block saved per day, with a request to keep it up, once a day at 19:00. Saved per day is the block's baseline (the most a room used in a day in the bill, times its rooms) minus its average daily units, priced at the unit rate.
 
-Mail does not leave the server until you turn it on. Without a mail service every message goes to an outbox that the Reminder emails card shows. When a service is set, mail goes only to addresses on `MAIL_ALLOWLIST`, which defaults to the three administrators. Set it to `*` to mail every student. The Render free plan blocks SMTP, so the sender uses an HTTPS provider (Resend).
+Mail goes out from wifi.administrator@gmail.com through the Gmail API, which works over HTTPS, so it runs on Render's free plan (that plan blocks SMTP). Set these on the server:
 
 | Setting | Meaning |
 | --- | --- |
-| `RESEND_API_KEY`, `MAIL_FROM` | Turn real sending on. |
-| `MAIL_ALLOWLIST` | Comma separated addresses that may receive real mail, or `*`. |
-| `NOTIFY_AUTO=1` | The server checks the clock every minute and sends what is due. |
+| `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN` | The OAuth client secret and a refresh token for wifi.administrator@gmail.com with the `gmail.send` scope. The client ID is `GOOGLE_CLIENT_ID`, or set `GMAIL_CLIENT_ID`. |
+| `GMAIL_USER` | Optional. The sending address, wifi.administrator@gmail.com by default. |
+| `RESEND_API_KEY`, `MAIL_FROM` | Used instead when the Gmail settings are missing. |
+| `MAIL_ALLOWLIST` | Comma separated addresses that may receive real mail, or `*`. It defaults to the administrators. |
 | `NOTIFY_TOKEN` | At least 16 characters. Lets a scheduler call `POST /api/notify/tick` with `Authorization: Bearer <token>`. |
+| `NOTIFY_AUTO=0` | Turns off the clock check that runs inside the server every minute. |
 
-`.github/workflows/notify.yml` calls that endpoint at the three times when the repository secret `NOTIFY_TOKEN` is set. It does nothing without it.
+To get the refresh token, sign in as wifi.administrator@gmail.com in the Google OAuth Playground, use your own OAuth client (gear icon), authorize the `https://www.googleapis.com/auth/gmail.send` scope and exchange the code. Until these settings exist every message is only written to the server's outbox. With them set, mail goes only to addresses on `MAIL_ALLOWLIST`, so the invented student addresses are never mailed unless you set `*`.
+
+The Render free plan sleeps when idle, and a sleeping server cannot run its own timer. `.github/workflows/notify.yml` wakes it at the three times by calling the tick endpoint when the repository secret `NOTIFY_TOKEN` is set.
 
 ## Rooms, sign-in and roles
 
 - Rooms are numbered `FRR`: floor 1 to 8, room 01 to 58. Rooms 1 to 8 are Block 1, 9 to 16 Block 2, and so on. Room 755 is Floor 7, Block 7. Rooms 57 and 58 form a block of 2.
 - Students sign in with a `@thapar.edu` address that is on the allocation list. The room comes from the list, so a student cannot pick or change it.
-- Administrators are the listed emails only: nsingh1_be23@thapar.edu, akansal_be23@thapar.edu and ananyasingh1852004@gmail.com. They do not need a `@thapar.edu` address. They can sit on the allocation list under any domain, and then they preview the student screen for that room.
+- Administrators are the listed emails only: nsingh1_be23@thapar.edu, akansal_be23@thapar.edu, ananyasingh1852004@gmail.com and wifi.administrator@gmail.com (the office mailbox that sends the reminders). They do not need a `@thapar.edu` address. They can sit on the allocation list under any domain, and then they preview the student screen for that room.
 - Test rooms: akansal_be23 has room 334, an empty room in a Repeat offender block. nsingh1_be23 has room 108, in a Normal block. ananyasingh1852004 has room 224, an occupied room in a Watch block.
 - Passwords are stored only as scrypt hashes in `server/roster/hostelA-roster.csv`. Five wrong passwords lock the account for 15 minutes.
 - `node tools/make_credentials.js <file.csv>` gives each roster row a random password, writes the hashes into the roster and the plain passwords into a separate file. Keep that file out of git and outside this folder.
@@ -75,7 +81,7 @@ Mail does not leave the server until you turn it on. Without a mail service ever
 
 ## Data files
 
-`sample-data/hostelA_May2026_block_bill_detail.csv` is the block bill for May 2026. `sample-data/demo-hostelA.json` holds the Wi-Fi occupancy windows that the Savings tab loads for the demo. You can drop in new files on the Savings tab.
+`sample-data/hostelA_May2026_block_bill_detail.csv` is the electricity bill for May 2026, one row per block per day. `sample-data/demo-hostelA.json` holds the Wi-Fi occupancy windows that the Savings tab loads for the demo. You can drop in new files on the Savings tab.
 
 The Wi-Fi file needs a header row. Column names are matched loosely.
 
@@ -121,6 +127,6 @@ The Render free plan forgets saved data when the service restarts, which include
 
 ## Savings maths
 
-Hostel A has 8 floors of 58 rooms, wired in groups of 8. One room can use at most 28 units a day, so a block's cap is 28 times its rooms. Wasted units are the share of a block's daily units that its occupancy does not explain, and rupees are units times ₹10. The page also shows the room table for each block, with hours in the room, empty days, billed units and wasted units.
+Hostel A has 8 floors of 58 rooms, wired in groups of 8. The baseline is the most one room used in a day in the uploaded bill (the busiest day's units divided by the 464 rooms), so a group of 8 can use at most 8 times that. Waste is what a room drew above the baseline times the share of the day it was occupied. Rupees are units times ₹10, and CO₂ uses 0.727 kg per unit, the CEA figure for the Indian grid in FY 2023-24. The page also shows the room table for each block, with hours in the room, empty days, billed units and wasted units.
 
 `relay/server.js` is a small starting point for a future live Wi-Fi feed. It is not used today.

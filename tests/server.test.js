@@ -101,7 +101,7 @@ test('the shipped roster: 2 per room 101-858, students on thapar.edu, the three 
   assert.equal(Object.keys(per).length, 464); assert.ok(Object.values(per).every(n => n === 2)); assert.equal(Math.min(...Object.keys(per)), 101); assert.equal(Math.max(...Object.keys(per)), 858);
   for (const [e, v] of r.map) { assert.ok(DEFAULT_ADMINS.includes(e) || /^[a-z]+@thapar\.edu$/.test(e), e); assert.match(v.hash, /^scrypt\$[0-9a-f]{32}\$[0-9a-f]{64}$/, 'only hashes are committed: ' + e); }
   assert.equal(new Set([...r.map.values()].map(v => v.hash)).size, 928, 'every password is different');
-  assert.deepEqual(DEFAULT_ADMINS.map(e => r.map.get(e).room), ['108', '334', '224']);
+  assert.deepEqual(DEFAULT_ADMINS.slice(0, 3).map(e => r.map.get(e).room), ['108', '334', '224']); assert.ok(DEFAULT_ADMINS.includes('wifi.administrator@gmail.com'), 'the office mailbox is an administrator'); assert.equal(r.map.has('wifi.administrator@gmail.com'), false);
   assert.equal(JSON.stringify([...r.map.values()]).match(/password"/g), null);
 });
 test('administrators may sit in the roster with any email domain, other students may not', () => {

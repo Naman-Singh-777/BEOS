@@ -18,8 +18,7 @@ window.CFG = (function () {
     RATED,
     HVAC_KW: 1.5,           // assumed draw of one running room unit
     RATE_INR: 10,           // rupees per unit (kWh) charged in Hostel A
-    BASELINE_UNITS: 28,     // most one room can use in a day when occupied all day; a block's maximum is this x its rooms
-    CO2_KG: 0.82,           // kg CO2 per kWh
+    CO2_KG: 0.727,          // kg CO2 per kWh, CEA CO2 Baseline Database v20 (India grid weighted average, FY 2023-24)
     OFFENDER: {             // repeat-offender rules (js/offenders.js)
       RATIO_THRESHOLD: 1.2, // a block is flagged when its units per room are more than this times the day's median
       WINDOW_DAYS: 30,      // flags are counted over this many days, ending on the latest date in the data

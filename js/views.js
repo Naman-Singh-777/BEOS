@@ -72,7 +72,7 @@ window.V = (function () {
     const x = S.get().savings;
     return `<div class="hostels">${C.HOSTELS.map(h => { const on = !!h.active, tag = `<span class="tag ${h.wing === 'Girls' ? 'amb' : 'occ'}">${h.wing}</span>`, nm = `<div class="nm"><b>${esc(h.name)}</b><small>${h.alias ? esc(h.alias) : 'Hostel'}</small></div>`;
       if (!on) return `<div class="hst glass off">${tag}${nm}<div class="st">–<small>no Wi-Fi data yet</small></div></div>`;
-      return `<button class="hst glass on" data-act="open-savings" aria-label="Open the savings report for ${esc(h.name)}">${tag}${nm}<div class="st">${x ? `₹${num(x.rupees)}<small>${x.demo ? 'sample' : 'saved'}</small>` : 'Hostel A<small>open savings</small>'}</div></button>`; }).join('')}</div>`;
+      return `<button class="hst glass on" data-act="open-savings" aria-label="Open the savings report for ${esc(h.name)}">${tag}${nm}<div class="st">${x ? `₹${num(x.rupees)}<small>potential savings</small>` : 'Hostel A<small>open savings</small>'}</div></button>`; }).join('')}</div>`;
   }
   function savingsCard() {
     const x = S.get().savings;

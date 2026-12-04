@@ -576,3 +576,9 @@ details.grp .gs { font-weight: 500; color: var(--muted); font-size: 12.5px; } de
 .catc .ct { display: flex; align-items: center; gap: 7px; font-weight: 700; } .catc .cn { color: var(--muted); font-size: 12.5px; } .catc .cn b { color: var(--text); }
 .catc .cr { display: flex; justify-content: space-between; gap: 10px; padding: 7px 14px; border-top: 1px solid var(--edge); font-size: 12.5px; flex-wrap: wrap; } .catc .cr small { color: var(--muted); } .catc .note { padding: 0 14px 10px; }
 .catcard { margin-top: 12px; } .catcard.r, .catcard.a, .catcard.g { border-left: 4px solid currentColor; } .catcard.r { color: var(--red); } .catcard.a { color: var(--amber); } .catcard.g { color: var(--green); } .catcard > * { color: var(--text); } .catcard h3 { display: flex; align-items: center; gap: 8px; }
+
+/* Wi-Fi floor view: use the whole width, groups side by side */
+.wmfull { grid-column: 1 / -1; }
+.grpgrid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); align-items: start; }
+.grpgrid > .grp { margin: 0; }
+.thd { display: block; font-weight: 500; font-size: 12px; color: var(--muted); }

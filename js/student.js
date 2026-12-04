@@ -32,7 +32,7 @@ window.Student = (function () {
     const used = sum(days, 1), waste = sum(days, 2), months = [...new Set(days.map(x => x[0].slice(0, 7)))];
     if (!days.some(x => x[0] === st.day)) st.day = days.reduce((a, x) => (x[2] > a[2] ? x : a), days[0])[0];
     if (!months.includes(st.month)) st.month = months[months.length - 1];
-    const dd = days.find(x => x[0] === st.day), mm = days.filter(x => x[0].startsWith(st.month)), mw = sum(mm, 2), max = C.BASELINE_UNITS * b.nRooms;
+    const dd = days.find(x => x[0] === st.day), mm = days.filter(x => x[0].startsWith(st.month)), mw = sum(mm, 2), max = (m.baselineDay || 0) * b.nRooms;
     return `${head}
       <div class="kpis">
         ${kp('t', 'zap', nf(used), 'Electricity consumed', `units by your block, ${dm(m.from)} to ${dm(m.to)}`)}

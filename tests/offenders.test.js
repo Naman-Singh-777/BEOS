@@ -64,8 +64,9 @@ test('May 2026: hard cap of 20 units a room is a separate check', () => {
 });
 test('May 2026: the table, summary and CSV export agree', () => {
   const r = O.detect(recs(), quiet), lines = O.toCsv(r).trim().split('\n');
-  assert.equal(lines[0], 'Block,Floor,flags_in_window,label,flagged_dates,consecutive_flag_streak'); assert.equal(lines.length, 65);
-  assert.ok(lines.includes('F3-B5,3,7,Repeat offender,2026-05-04 2026-05-08 2026-05-09 2026-05-10 2026-05-13 2026-05-25 2026-05-28,True'));
+  assert.equal(lines[0], 'Block,Floor,Rooms,flags_in_window,label,flagged_dates,consecutive_flag_streak'); assert.equal(lines.length, 65);
+  assert.ok(lines.includes('F3-B5,3,333-340,7,Repeat offender,4 May 2026 (Mon); 8 May 2026 (Fri); 9 May 2026 (Sat); 10 May 2026 (Sun); 13 May 2026 (Wed); 25 May 2026 (Mon); 28 May 2026 (Thu),True'), 'dates are text with the weekday, so Excel does not turn them into numbers');
+  assert.equal(O.pretty('2026-05-22'), '22 May 2026 (Fri)'); const cap = O.capCsv(O.hardCapCheck(recs(), quiet)).split('\n'); assert.equal(cap[0], 'Date,Block,Floor,Rooms,Room_Count,Units,Units_per_room,Limit_units'); assert.ok(cap.some(l => l.startsWith('21 May 2026 (Thu),F1-B7,1,')));
   assert.ok(lines.includes('F1-B1,1,0,Normal,,False') || lines.some(l => l.startsWith('F1-B1,1,')));
   assert.ok(O.capCsv(O.hardCapCheck(recs(), quiet)).split('\n')[0].startsWith('Date,Block'));
 });
@@ -116,7 +117,7 @@ test('empty file gives an empty result and no crash', () => {
   for (const input of ['', '\n', 'Date,Day,Floor,Block,Rooms,Room_Count,Units_Consumed_kWh\n']) {
     const r = O.run(input, quiet); assert.equal(r.blocks.length, 0); assert.deepEqual(r.summary, { Normal: 0, Watch: 0, 'Repeat offender': 0, total: 0 }); assert.deepEqual(r.fault_dates, []); assert.equal(r.window, null);
   }
-  assert.equal(O.hardCapCheck([], quiet).length, 0); assert.equal(O.toCsv(O.detect([], quiet)).trim(), 'Block,Floor,flags_in_window,label,flagged_dates,consecutive_flag_streak');
+  assert.equal(O.hardCapCheck([], quiet).length, 0); assert.equal(O.toCsv(O.detect([], quiet)).trim(), 'Block,Floor,Rooms,flags_in_window,label,flagged_dates,consecutive_flag_streak');
 });
 test('a block missing on some dates is judged on the dates it has', () => {
   const rows = grid(6, d => { const o = flat(d, { 'F1-B1': 120 }); if (d % 2 === 0) delete o['F1-B1']; return o; });   // present on 1, 3, 5
