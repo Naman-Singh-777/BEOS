@@ -30,7 +30,7 @@ window.App = (function () {
       const key = ['login', auth.state, auth.err, auth.busy, auth.sel, auth.mode, dark, auth.cfg && auth.cfg.googleClientId, auth.cfg && auth.cfg.devLogin, auth.cfg && auth.cfg.passwordLogin, auth.user && auth.user.email].join('|');
       if (last.key === key && !force) return;
       last = { hdr: '', tabs: '', body: '', key };
-      unmountTabs(); screen.innerHTML = V.login(Object.assign({}, auth, { draft: auth.draft }), dark);
+      unmountTabs(); screen.innerHTML = V.login(Object.assign({}, auth, { draft: auth.draft }), dark) + V.sitefoot();
       const rm = $('rm-in'); if (rm) { rm.value = auth.draft; if (!auth.busy) rm.focus(); }
       const pe = $('pw-email'); if (pe) { pe.value = auth.pwEmail || ''; if (!auth.busy) ($('pw-pass') && pe.value ? $('pw-pass') : pe).focus(); }
       return;
