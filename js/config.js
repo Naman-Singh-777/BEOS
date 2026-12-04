@@ -20,6 +20,15 @@ window.CFG = (function () {
     RATE_INR: 10,           // rupees per unit (kWh) charged in Hostel A
     BASELINE_UNITS: 28,     // most one room can use in a day when occupied all day; a block's maximum is this x its rooms
     CO2_KG: 0.82,           // kg CO2 per kWh
+    OFFENDER: {             // repeat-offender rules (js/offenders.js)
+      RATIO_THRESHOLD: 1.2, // a block is flagged when its units per room are more than this times the day's median
+      WINDOW_DAYS: 30,      // flags are counted over this many days, ending on the latest date in the data
+      WATCH_MIN: 3,         // flags in the window for "Watch"
+      REPEAT_MIN: 5,        // flags in the window for "Repeat offender"
+      FAULT_SHARE: 0.30,    // a date with more than this share of blocks flagged is treated as a system fault and left out
+      STREAK_MIN: 3,        // flagged days in a row that count as a streak
+      HARD_CAP_PER_ROOM: 20, // units a room may use in a day (separate check)
+    },
     FLOORS, HOSTELS, HOSTEL_A, HOURS,
   };
 })();
