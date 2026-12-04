@@ -1,5 +1,5 @@
 /* Twinergy service worker: keeps the app working offline. Bump VERSION when files change. */
-const VERSION = 'twinergy-v8';
+const VERSION = 'twinergy-v9';
 const CORE = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/icons.js', 'js/config.js', 'js/engine.js', 'js/model.js', 'js/store.js', 'js/compute.js', 'js/worker.js', 'js/live.js',
@@ -15,7 +15,7 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   const req = e.request, url = new URL(req.url);
   if (req.method !== 'GET' || url.origin !== location.origin) return;       // live feeds and other origins go straight to the network
-  const fresh = req.mode === 'navigate' || url.pathname.endsWith('model.json');
+  const fresh = true;                                                      // every same-origin file is network first, so a new deploy shows up on the next load
   e.respondWith((async () => {
     const cache = await caches.open(VERSION);
     if (fresh) {                                                             // network first so a new model or page shows up, cache as fallback

@@ -284,7 +284,38 @@
   }
 
   /* ---------- batch run ---------- */
+  /** A table that already holds one row per room per window (the 13 features), as written by tools/make_hostel_data.py. */
+  function isWindowTable(raw) {
+    if (!raw || !raw.length) return false;
+    const keys = Object.keys(raw[0]);
+    return ['persist', 'n_polls', 'frac_absent', 'ndist', 'tsl'].every(f => pickKey(keys, [f])) && !!pickKey(keys, ['window_start']);
+  }
+  function runWindows(raw, options, model) {
+    const o = Object.assign({ windowMin: 5, hvacKw: 1.5, assumeHvac: true, minStreak: 2, threshold: 0.5 }, options || {});
+    const t0 = Date.now(), keys = Object.keys(raw[0]);
+    const kRoom = pickKey(keys, ['room']), kTs = pickKey(keys, ['window_start']), kHv = pickKey(keys, ['hvac_status', 'hvac']);
+    const kF = {}; FEATURES.forEach(f => { kF[f] = pickKey(keys, [f]); });
+    const missing = FEATURES.filter(f => !kF[f]);
+    if (!kRoom || missing.length) { const e = new Error('The window file is missing: ' + (kRoom ? missing.join(', ') : 'Room')); e.issues = {}; throw e; }
+    const W = o.windowMin * 60, wins = []; let hasHvac = false;
+    raw.forEach(r => {
+      const ts = parseTs(r[kTs]); if (isNaN(ts) || r[kRoom] === '' || r[kRoom] == null) return;
+      const feats = {}; FEATURES.forEach(f => { feats[f] = Number(r[kF[f]]); });
+      let hvac = o.assumeHvac; if (kHv && r[kHv] !== '' && r[kHv] != null) { hvac = truthy(r[kHv]); hasHvac = true; }
+      wins.push({ room: String(r[kRoom]).trim(), start: ts, end: ts + W, label: null, hvac, feats, nRows: feats.n_polls });
+    });
+    if (!wins.length) { const e = new Error('No usable rows in the window file.'); e.issues = {}; throw e; }
+    wins.sort((a, b) => (a.room < b.room ? -1 : a.room > b.room ? 1 : a.start - b.start));
+    wins.forEach(w => {
+      w.prob = score(w, model); w.pred = w.prob >= o.threshold ? POS : 'EMPTY';
+      w.waste = w.pred === 'EMPTY' && w.hvac; w.wasteKwh = w.waste ? o.hvacKw * o.windowMin / 60 : 0;
+    });
+    const res = summarize(wins, { rows: wins, hasLabels: false, hasHvac, issues: {} }, { rows: [], log: [] }, o, model, Date.now() - t0);
+    return { wins, ...res };
+  }
+
   function run(rawRows, options, model) {
+    if (isWindowTable(rawRows)) return runWindows(rawRows, options, model);
     const o = Object.assign({ windowMin: 5, hvacKw: 1.5, assumeHvac: true, minStreak: 2, threshold: 0.5 }, options || {});
     const t0 = Date.now();
     const norm = normalizeRows(rawRows);
@@ -409,7 +440,7 @@
     });
   }
 
-  return { SENT, FLOOR, POS, ROOM_AP, FEATURES, normalizeRows, preprocess, makeApResolver, buildWindows,
+  return { SENT, FLOOR, POS, ROOM_AP, FEATURES, isWindowTable, runWindows, normalizeRows, preprocess, makeApResolver, buildWindows,
     windowFeatures, priorProb, score, run, runLive, rowsFromManual, confusion, rssiStats, roomStates,
     quantile, parseTs, sigmoid };
 });

@@ -71,7 +71,7 @@ Out of the box the app uses a built-in logistic scoring rule. It is a hand-set s
 pip install -r requirements.txt
 python python/predict.py your_data.xlsx        # occupancy per room and window
 python python/train_model.py your_data.xlsx    # writes models/model.json (run once, offline)
-python tools/make_hostel_data.py Combined.xlsx out/   # synthetic Hostel A bill + 8-floor Wi-Fi file
+python tools/make_hostel_data.py Combined.xlsx out/   # synthetic Hostel A bill + Wi-Fi window features for all 464 rooms (May)
 ```
 
 `python/beos_pipeline.py` holds the same preprocessing and features as the JavaScript engine. `tests/compare_engines.py` checks that the two agree.
@@ -90,14 +90,14 @@ The server must allow cross-origin requests (CORS). If the site is served over H
 
 ## How the savings are worked out
 
-Hostel A has 8 floors of 58 rooms. Rooms are wired in groups of 8, so electricity can only be read for a whole group (7 groups of 8 and one of 2 per floor). Only some rooms have Wi-Fi data, so a group is judged from its own sampled rooms when it has any, otherwise from the sampled rooms on its floor.
+Hostel A has 8 floors of 58 rooms. Rooms are wired in groups of 8, so electricity can only be read for a whole group (7 groups of 8 and one of 2 per floor). The sample file covers every room, one row per room per 5-minute window (the 13 features the notebook builds, written by `tools/make_hostel_data.py`; raw polls for 464 rooms would be about 3.4 million rows). If an uploaded file covers only some rooms, a group is judged from its own sampled rooms when it has any, otherwise from the sampled rooms on its floor.
 
 1. The saved model (`models/model.json`, never retrained in the browser) scores each room's Wi-Fi windows as occupied or empty.
 2. Each room-day becomes the fraction of the day it was occupied, averaged over four parts of the day (morning, afternoon, evening, night).
 3. The bill is for the whole hostel: units billed ÷ 464 rooms is one room's share that day.
 4. The baseline is the highest share over the bill's days (per month for a monthly bill), capped at the rated maximum of a fully loaded room (2-ton AC, 20 L geyser, fan, exhaust fan, lights, chargers, 24 h). It is the most a room occupied all day can use.
 5. People present for a fraction of the day explain about baseline × that fraction. The share above it, times the rooms in the group, is the estimated waste. The AC state is not assumed; the estimate says only that the bill was higher than occupancy explains.
-6. A group is flagged when on at least 1 day in 4 the bill stayed 20% of the baseline above what occupancy explains. Flagged groups raise the Alerts.
+6. A group is flagged when on at least 1 day in 4 the bill stayed 5% of the baseline above what occupancy explains. Flagged groups raise the Alerts.
 7. Waste × price per unit gives the rupees. The price comes from the bill's amount column when it has one (else ₹8.1) and can be overridden.
 
 The bill reader finds the table and its header row in a CSV or Excel file, keeps any text above the table as bill details, and picks the date and units columns. A "from / to" pair is read as a billing period spread evenly over its days, and a meter-reading column is differenced into daily units. The columns and type can be changed on the page.

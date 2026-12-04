@@ -203,7 +203,7 @@ window.Energy = (function () {
     const billU = sum(dayRows, 'units'), waste = sum(dayRows, 'waste');
     const top = dayRows.reduce((a, d) => (d.share > a.share ? d : a), dayRows[0]), worst = dayRows.reduce((a, d) => (d.waste > a.waste ? d : a), dayRows[0]);
     entries.forEach(e => { const ds = Object.keys(e.w); e.days = ds.length; e.waste = sum(ds.map(d => ({ v: e.w[d] })), 'v'); e.rupees = e.waste * rate; e.meanOcc = ds.length ? sum(ds.map(d => ({ v: e.o[d] })), 'v') / ds.length : 0; e.emptyH = 24 * (1 - e.meanOcc);
-      e.flagDays = ds.filter(d => e.e[d] >= 0.2).length; e.flag = ds.length > 0 && e.flagDays / ds.length >= 0.25; });
+      e.flagDays = ds.filter(d => e.e[d] >= 0.05).length; e.flag = ds.length > 0 && e.flagDays / ds.length >= 0.25; });
     const floors = []; for (let f = 1; f <= nFl; f++) { const es = entries.filter(e => e.floor === f); if (!es.length) { floors.push({ floor: f, none: true, waste: 0, rupees: 0, occ: 0 }); continue; }
       const w = sum(es, 'waste'), r = sum(es, 'nRooms'); floors.push({ floor: f, waste: w, rupees: w * rate, occ: es.reduce((s, e) => s + e.meanOcc * e.nRooms, 0) / r, used: billU * r / N, flagged: es.filter(e => e.flag).reduce((s, e) => s + e.nBlocks, 0) }); }
     const roomRows = rooms.map(r => { const i = roomInfo(r), p = {}; days.forEach(d => { const c = pc.get(d).get(r); if (c && c.reduce((s, x) => s + x[1], 0) >= minWin) p[d] = c.map(x => (x[1] ? Math.round(100 * x[0] / x[1]) : -1)); }); return { room: r, floor: i.floor, block: blkOf(i.idx), p }; });
@@ -271,7 +271,7 @@ window.Energy = (function () {
     };
     return heat(rows, days, cell) + `<div class="lgd"><b>Rooms:</b><span><i class="o4"></i>Occupied almost all day</span><span><i class="o3"></i>Mostly</span><span><i class="o2"></i>About half</span><span><i class="o1"></i>Mostly empty</span><span><i class="o0"></i>Empty</span><span><i class="hc0"></i>No data</span></div>
       <div class="lgd"><b>Group row:</b><span><i class="e0"></i>Bill matches occupancy</span><span><i class="e1"></i>Slightly high</span><span><i class="e2"></i>High</span><span><i class="e3"></i>Very high</span><span><i class="e4"></i>Mostly unexplained</span></div>
-      <p class="note">Only rooms with Wi-Fi data appear as rows. The “group” row stands for all ${bs} rooms wired together, and a star means it is judged from the sampled rooms on the floor.</p>`;
+      <p class="note">${r.sampled < r.N ? 'Only rooms with Wi-Fi data appear as rows. ' : 'Every room has its own row. '}The “group” row stands for all ${bs} rooms wired together${r.sampled < r.N ? ', and a star means it is judged from the sampled rooms on the floor' : ''}.</p>`;
   }
   const pager = (r, f) => `<div class="pg"><button class="btn sm ghost" data-mf="${f - 1}" ${f <= 1 ? 'disabled' : ''} aria-label="Previous floor">‹</button><div class="seg">${Array.from({ length: r.floorsN }, (_, i) => `<button data-mf="${i + 1}" class="${i + 1 === f ? 'on' : ''}">Floor ${i + 1}</button>`).join('')}</div><button class="btn sm ghost" data-mf="${f + 1}" ${f >= r.floorsN ? 'disabled' : ''} aria-label="Next floor">›</button></div>`;
   function scatter(r) {
@@ -337,13 +337,13 @@ window.Energy = (function () {
         ${kpi('a', 'building-2', `${t.flaggedBlocks} of ${r.totalBlocks}`, 'Room groups flagged', `groups of ${r.blockSize} rooms whose bill stayed high while mostly empty, on 1 day in 4 or more`)}
         ${kpi('t', 'users', nf(t.occPct) + '%', 'Rooms occupied', `on average · empty about ${nf(t.emptyH, 1)} h a day`)}
         ${kpi('t', 'leaf', nf(t.co2), 'kg CO₂ avoidable', `at ${C.CO2_KG} kg per unit`)}</div>
-      <p class="note" style="margin-top:0">Only ${r.sampled} of the ${r.N} rooms have Wi-Fi data, so each group of ${r.blockSize} rooms is judged from the sampled rooms on its floor. These are estimates, not meter readings.</p>
+      <p class="note" style="margin-top:0">${r.sampled < r.N ? `Only ${r.sampled} of the ${r.N} rooms have Wi-Fi data, so each group of ${r.blockSize} rooms is judged from the sampled rooms on its floor.` : `All ${r.N} rooms have Wi-Fi data; each group of ${r.blockSize} rooms is judged from its own rooms.`} These are estimates, not meter readings.</p>
       <div class="rgrid"><div class="card glass full"><h3>${I('chart-column', 19)}Units used and wasted per ${u}</h3><p class="d">Each bar is what the whole hostel was billed in a ${u}. The red part is our estimate of electricity used by rooms that were empty.</p>${bars(r, true)}<div class="lgd"><span><i class="b1"></i>Units used</span><span><i class="b2"></i>Estimated waste</span></div></div>
       <div class="card glass full"><h3>${I('indian-rupee', 19)}Rupees that could be saved per ${u}</h3><p class="d">Wasted units × ₹${nf(r.rate, 2)} per unit. If the empty rooms had been switched off, this is what each ${u} would have saved.</p>${bars(r, false)}</div>
       <div class="card glass"><h3>${I('activity', 19)}How much can one room use?</h3><p class="d">Units one room can use in a ${u}.</p>${hbars([{ l: 'All appliances on, all ' + u, v: r.rated }, { l: 'Busiest ' + u + ' (baseline)', v: r.baseline }, { l: 'Average room', v: t.usedPer / r.N }], v => nf(v, 1) + ' u', r.rated, true)}<p class="note">The busiest ${u} is the <b>baseline</b>: a room that is occupied all day cannot use more than this. It is the bill of the busiest ${u} (${r.gran === 'month' ? monLabel(r.topDay) : md(r.topDay)}) divided by ${r.N} rooms. A room with the AC, geyser, fan, lights and chargers all running would use the first bar.</p></div>
-      <div class="card glass"><h3>${I('layers', 19)}Waste by floor</h3><p class="d">Estimated units wasted on each of the ${r.floorsN} floors over the whole period.</p>${hbars(r.floors.map(f => ({ l: 'Floor ' + f.floor, v: f.waste })), (v, i) => (r.floors.find(f => 'Floor ' + f.floor === i.l).none ? 'no Wi-Fi data' : nf(v) + ' u · ₹' + nf(v * r.rate)), fmax, true)}</div>
-      ${blocks.length ? `<div class="card glass full"><h3>${I('triangle-alert', 19)}Room groups wasting the most</h3><p class="d">Each line is a group of ${r.blockSize} rooms wired together. “Other” lines stand for all the groups on that floor without a sampled room.</p>${hbars(blocks.map(e => ({ l: e.label, v: e.waste })), (v, i) => nf(v) + ' u · ₹' + nf(v * r.rate), 0, true)}
-        <p class="note">Rooms in these groups were empty for about ${nf(blocks[0].emptyH, 1)} h a day at the top, while the hostel's bill stayed high.</p></div>` : ''}
+      <div class="card glass"><h3>${I('layers', 19)}Waste by floor, per ${u}</h3><p class="d">Estimated units wasted on each floor in an average ${u}. Added up over all ${t.nDays} ${u}s the hostel total is ${nf(t.waste)} units.</p>${hbars(r.floors.map(f => ({ l: 'Floor ' + f.floor, v: f.waste / t.nDays })), (v, i) => (r.floors.find(f => 'Floor ' + f.floor === i.l).none ? 'no Wi-Fi data' : nf(v, 1) + ' u per ' + u + ' · ₹' + nf(v * r.rate)), fmax / t.nDays, true)}</div>
+      ${blocks.length ? `<div class="card glass full"><h3>${I('triangle-alert', 19)}Room groups wasting the most, per ${u}</h3><p class="d">Each line is a group of ${r.blockSize} rooms wired together, with the units it wasted in an average ${u} (period total in brackets).${r.sampled < r.N ? ' “Other” lines stand for all the groups on that floor without a sampled room.' : ''}</p>${hbars(blocks.map(e => ({ l: e.label, v: e.waste / t.nDays, tot: e.waste })), (v, i) => nf(v, 1) + ' u per ' + u + ' · ₹' + nf(v * r.rate) + ' (' + nf(i.tot) + ' u in all)', 0, true)}
+        <p class="note">At the top, rooms in a group were empty for about ${nf(blocks[0].emptyH, 1)} h a ${u === 'day' ? 'day' : 'month'} while the hostel's bill stayed high.</p></div>` : ''}
       <div class="card glass full"><h3>${I('clock', 19)}A closer look at one day</h3><p class="d">When each sampled room was occupied, in four parts of the day. Pick a day and a floor.</p>
         <select class="field" id="en-day" style="max-width:260px">${r.days.map(d => `<option value="${d.date}" ${d.date === sd ? 'selected' : ''}>${d.date} · ${nf(d.units)} units billed</option>`).join('')}</select>
         <div class="pgw" style="margin-top:12px">${pager(r, mf)}</div>
@@ -367,7 +367,7 @@ window.Energy = (function () {
     const hint = st.err ? `<div class="err">${esc(st.err)}</div>` : st.busy ? `<p class="note">${esc(st.busy)}</p>` : '';
     return `<div class="intro glass"><b>${I('indian-rupee', 18)}Electricity savings · Hostel A</b><span>Add the Wi-Fi occupancy file and the hostel's electricity bill (daily or monthly). Twinergy shows how much electricity went to empty rooms, and what it cost.</span></div>
       ${controls()}
-      ${dropCard('wifi', 'wifi', '1 · Wi-Fi occupancy data', 'The same file the Wi-Fi tab reads (Timestamp, Room, RSSI…).', st.wifi ? `${st.wifiName} · ${st.wifi.summary.rooms} rooms · ${st.wifi.summary.windows.toLocaleString()} windows` : '', '', ['.xlsx,.xls,.csv,text/csv', '.xlsx · .xls · .csv'])}
+      ${dropCard('wifi', 'wifi', '1 · Wi-Fi occupancy data', 'Raw polls (Timestamp, Room, RSSI…) or a window-features file with one row per room per 5-minute window.', st.wifi ? `${st.wifiName} · ${st.wifi.summary.rooms} rooms · ${st.wifi.summary.windows.toLocaleString()} windows` : '', '', ['.xlsx,.xls,.csv,text/csv', '.xlsx · .xls · .csv'])}
       ${dropCard('bill', 'file-spreadsheet', '2 · Electricity bill', 'Units for the whole hostel, per day or per month, from a CSV, Excel or PDF bill, or typed in below.', st.bill ? `${st.billName} · ${st.bill.parsed.days.length} days` : '', billInfo(), ['.xlsx,.xls,.csv,.pdf,text/csv,application/pdf', '.csv · .xlsx · .xls · .pdf'])}
       ${hint}<div id="en-out">${results()}</div>`;
   }
@@ -445,7 +445,7 @@ window.Energy = (function () {
     try {
       const buffer = await file.arrayBuffer(), { rows } = await window.Compute.call('parse', { buffer, name: file.name });
       if (!rows.length) throw new Error('The first sheet has no rows.');
-      st.busy = `Scoring occupancy for ${rows.length.toLocaleString()} readings…`; draw();
+      st.busy = `Scoring occupancy for ${rows.length.toLocaleString()} rows…`; draw();
       const { res } = await window.Compute.call('run', { rows, options: wifiOpts(), model: S.getModel() });
       st.wifi = res; st.wifiName = file.name; st.busy = ''; recompute();
     } catch (e) { st.busy = ''; st.err = 'Could not read the Wi-Fi file: ' + e.message; }
