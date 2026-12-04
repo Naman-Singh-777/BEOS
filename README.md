@@ -21,7 +21,7 @@ Administrators get Overview, Wi-Fi, Savings, Floors, Alerts and Reports.
 - Alerts: acknowledge and resolve.
 - Wi-Fi: a monitor for every room.
 
-Every page ends with a footer: Report an issue opens a Gmail message to wifi.administrator@gmail.com, and Install app sits on the right. Settings has the same two buttons.
+Every page ends with a centred footer: Report an issue opens a Gmail message to wifi.administrator@gmail.com. Install app appears only on the sign-in page, in the bottom right corner. Settings also has a Report an issue row.
 
 Twinergy is also an installable app. In Chrome or Edge use the install icon in the address bar. On a phone use Add to Home Screen. It keeps working offline for the pages it has already loaded.
 
@@ -76,7 +76,7 @@ To get the refresh token, sign in as wifi.administrator@gmail.com in the Google 
 - Test rooms: akansal_be23 has room 334, an empty room in a Repeat offender block. nsingh1_be23 has room 108, in a Normal block. ananyasingh1852004 has room 224, an occupied room in a Watch block.
 - Passwords are stored only as scrypt hashes in `server/roster/hostelA-roster.csv`. Five wrong passwords lock the account for 15 minutes.
 - `node tools/make_credentials.js <file.csv>` gives each roster row a random password, writes the hashes into the roster and the plain passwords (with the roll numbers) into a separate file. Keep that file out of git and outside this folder.
-- Sessions use an HttpOnly, SameSite=Strict cookie, expire after 2 hours idle, and changing requests need an `X-Twinergy` header and a matching Origin. Sign-in is rate limited and there is a strict Content-Security-Policy.
+- Sessions use a signed HttpOnly, SameSite=Strict cookie, expire after 2 hours idle or 12 hours in total, and survive a server restart when `SESSION_SECRET` is set. Changing requests need an `X-Twinergy` header and a matching Origin. Sign-in is rate limited and there is a strict Content-Security-Policy.
 - The hostel layout image is `assets/hostel_floor_layout_sharp.png`. The Floors tab shows it with zoom.
 - Publishing sends the server only per-block daily figures, each block's status and the latest room occupancy. Students never receive occupancy for other rooms.
 
@@ -98,6 +98,30 @@ The Wi-Fi file needs a header row. Column names are matched loosely.
 
 The occupancy pipeline follows the original notebook: fill missing RSSI with -72 dBm, drop outliers with an IQR filter, smooth with a rolling mean, group into 5 or 10 minute windows, compute 13 features, and score each window with the model in `models/model.json`. Python versions are in `python/` (`predict.py`, `train_model.py`), and `tests/compare_engines.py` checks that the two engines agree.
 
+## System design
+
+The browser holds the user interface and all the analysis. The Node server holds accounts, sessions and the published results.
+
+```
+Wi-Fi RSSI file + block bill (CSV, Excel, PDF)
+        |  read in the browser (js/wifi.js, js/energy.js, vendor parsers)
+        v
+Occupancy per 5 minute window (js/engine.js, models/model.json)
+        |  mapped onto the bill by day and block (js/energy.js)
+        v
+Waste, rupees, labels (js/offenders.js)  ->  Savings page, Alerts
+        |  Publish to students
+        v
+Node server (server/server.js)  ->  student view, reminder mail (server/notify.js)
+```
+
+- Front end: HTML, CSS and plain JavaScript, a service worker for offline use, a web app manifest for installing, no build step.
+- Occupancy model: 13 window features scored by a model exported to JSON, with Python training and prediction scripts in `python/`.
+- Back end: Node 22 standard library only. Sign-in by Google ID token or institute password (scrypt), signed session cookies, rate limits, a strict Content-Security-Policy.
+- Mail: Gmail API over HTTPS from wifi.administrator@gmail.com, sent when results are published and when a room report is filed.
+- Hosting: static files on Vercel, API on Render, with `/api/*` rewritten to Render.
+- Tests: Node's built-in test runner for the server, savings maths, labels and mail, and a Playwright script for the browser.
+
 ## Run it
 
 You need Node 20 or newer. There is nothing to install.
@@ -111,7 +135,8 @@ python3 tests/e2e_ui.py      # browser tests on desktop and phone (needs playwri
 | Setting | Meaning |
 | --- | --- |
 | `GOOGLE_CLIENT_ID` | OAuth web client ID for Google sign-in. |
-| `ADMIN_EMAILS` | Optional list that replaces the three built-in administrators. |
+| `ADMIN_EMAILS` | Optional list that replaces the four built-in administrators. |
+| `SESSION_SECRET` | Random string that signs the session cookie. Set it so sign-ins survive a restart. |
 | `ROSTER_FILE` | The institute's allocation CSV (`name,email,room,password_hash`). Keep real data out of git. |
 | `DATA_DIR` | Where `db.json` and the floor map live. Point it at a persistent disk. |
 | `NODE_ENV=production` | Secure cookies and HSTS, and turns the dev login off. |
@@ -128,6 +153,6 @@ The Render free plan forgets saved data when the service restarts, which include
 
 ## Savings maths
 
-Hostel A has 8 floors of 58 rooms, wired in groups of 8. The baseline is the most one room used in a day in the uploaded bill (the busiest day's units divided by the 464 rooms), so a group of 8 can use at most 8 times that. Waste is what a room drew above the baseline times the share of the day it was occupied. Rupees are units times the price per unit. When the bill has a total amount column the price is that total divided by the units (₹11 for the Hostel A bill: ₹10 energy charge plus 10% duty); without one it is ₹10. CO₂ uses 0.727 kg per unit, the CEA figure for the Indian grid in FY 2023-24. The page also shows the room table for each block, with hours in the room, empty days, billed units and wasted units.
+Hostel A has 8 floors of 58 rooms, wired in groups of 8. The baseline is the most one room used in a day in the uploaded bill (the busiest day's units divided by the 464 rooms), so a group of 8 can use at most 8 times that. For each day and each group of 8 rooms, the expected use is the baseline times the share of the day the group was occupied. Waste is the group's billed units above that, never below zero. Rupees are units times the price per unit. When the bill has a total amount column the price is that total divided by the units (₹11 for the Hostel A bill: ₹10 energy charge plus 10% duty); without one it is ₹10. CO₂ uses 0.727 kg per unit, the CEA figure for the Indian grid in FY 2023-24. The page also shows the room table for each block, with hours in the room, empty days, billed units and wasted units.
 
 `relay/server.js` is a small starting point for a future live Wi-Fi feed. It is not used today.
