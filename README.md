@@ -110,6 +110,7 @@ The server (`server/server.js`) serves the site and the API from one origin, so 
 | `ADMIN_EMAILS` | Optional comma-separated list that replaces the three built-in administrators. |
 | `DATA_DIR` | Where `db.json` and the floor map live. Put it on the persistent disk. |
 | `NODE_ENV=production` | Secure cookies, HSTS. Also turns the dev login off. |
+| `ALLOWED_ORIGINS` | Optional. Addresses of a front end that proxies `/api` to this server (for example the Vercel site), so its requests pass the same-origin check. |
 | `TRUST_PROXY=1` | When behind a proxy, so the client address and https are read from its headers. |
 | `PORT`, `HOST` | Listen address. |
 | `DEV_LOGIN=1` | Local only. Never set it in production. |
@@ -123,6 +124,10 @@ The server (`server/server.js`) serves the site and the API from one origin, so 
 - **Sessions:** random id in an HttpOnly, SameSite=Strict cookie (Secure when served over https), 2 hours idle and 12 hours at most; a fresh id at every sign-in. Changing requests need an `X-Twinergy` header and a matching Origin. Sign-in is rate limited. There is a strict Content-Security-Policy and the usual security headers.
 - **Publishing:** the administrator's browser computes the Savings result and **Publish to students** sends each block's daily used, wasted and occupancy figures. The server checks and stores only those figures.
 - **Future sensors:** the publish format is per block per day (`[date, unitsUsed, unitsWasted, occupancy%]`), so real meter readings can replace the estimate later without changing the student screens.
+
+### Front end on Vercel, backend on Render
+
+`vercel.json` serves the static site from Vercel and rewrites `/api/*` to the Render service, so the browser still sees one address and the cookies, checks and CSP stay the same. Put the Render address in the rewrite, set `ALLOWED_ORIGINS` on Render to the Vercel address, and add the Vercel address as an authorized JavaScript origin for the Google client ID. On Render, use a plan with a persistent disk and point `DATA_DIR` at it; the free plan forgets saved data when it restarts.
 
 ## Hostel feed relay
 

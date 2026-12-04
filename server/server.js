@@ -3,6 +3,7 @@
  *   GOOGLE_CLIENT_ID   OAuth client id (public value) used to check Google sign-ins
  *   ADMIN_EMAILS       comma list, defaults to the three administrators
  *   DATA_DIR           where db.json and the floor map are kept (default server/data)
+ *   ALLOWED_ORIGINS    optional comma list of extra site addresses allowed to call the API (a front end that proxies /api here)
  *   NODE_ENV=production turns on Secure cookies and disables the dev login
  *   DEV_LOGIN=1        local testing only: lets you sign in without Google (ignored in production)
  */
@@ -50,6 +51,7 @@ function createApp(opts = {}) {
     devLogin: !prod && (opts.devLogin != null ? opts.devLogin : env.DEV_LOGIN === '1'),
     secure: opts.secure != null ? opts.secure : prod,
     trustProxy: opts.trustProxy != null ? opts.trustProxy : env.TRUST_PROXY === '1',
+    origins: (opts.origins || (env.ALLOWED_ORIGINS ? env.ALLOWED_ORIGINS.split(',') : [])).map(s => s.trim().replace(/\/+$/, '')).filter(Boolean),   // extra site addresses allowed to call the API (e.g. a front end that proxies /api here)
     verify: opts.verifyGoogle || googleVerify,
     idleMs: opts.idleMs || 2 * 3600e3, absMs: opts.absMs || 12 * 3600e3,
     maxMap: opts.maxMap || 8 * 1024 * 1024, authLimit: opts.authLimit || 10, apiLimit: opts.apiLimit || 300,
@@ -160,7 +162,7 @@ function createApp(opts = {}) {
     const p = url.pathname.replace(/\/+$/, ''), m = req.method;
     if (m !== 'GET' && m !== 'HEAD') {                                                         // CSRF: same-origin requests only
       if (req.headers['x-twinergy'] !== '1') throw new HttpErr(403, 'Blocked.');
-      const o = req.headers.origin; if (o && o !== `${isHttps(req) ? 'https' : 'http'}://${req.headers.host}`) throw new HttpErr(403, 'Blocked.');
+      const o = req.headers.origin; if (o && o !== `${isHttps(req) ? 'https' : 'http'}://${req.headers.host}` && !cfg.origins.includes(o)) throw new HttpErr(403, 'Blocked.');
     }
     limit('api:' + ipOf(req), cfg.apiLimit, 60e3);
     const only = (...ms) => { if (!ms.includes(m)) throw new HttpErr(405, 'Method not allowed.', { allow: ms.join(', ') }); };

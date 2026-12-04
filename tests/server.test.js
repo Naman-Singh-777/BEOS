@@ -87,6 +87,16 @@ test('unauthenticated and removed routes', async () => {
   } finally { await t.close(); }
 });
 
+test('ALLOWED_ORIGINS lets a proxying front end through and nothing else', async () => {
+  const t = await boot({ origins: ['https://site.example/'] });
+  try {
+    const s = await t.as('y@thapar.edu');
+    assert.equal((await t.call('POST', '/api/role', { jar: s, body: { role: 'student' }, headers: { origin: 'https://site.example' } })).s, 200);
+    assert.equal((await t.call('POST', '/api/role', { jar: s, body: { role: 'student' }, headers: { origin: 'https://site.example.evil.com' } })).s, 403);
+    assert.equal((await t.call('POST', '/api/role', { jar: s, body: { role: 'student' }, headers: { origin: 'https://evil.example' } })).s, 403);
+  } finally { await t.close(); }
+});
+
 test('CSRF and method protection', async () => {
   const t = await boot();
   try {
