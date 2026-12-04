@@ -2,6 +2,7 @@
  * No dependencies. Data lives in one JSON file under DATA_DIR (put DATA_DIR on a persistent disk when hosting).
  *   GOOGLE_CLIENT_ID   OAuth client id (public value) used to check Google sign-ins
  *   ADMIN_EMAILS       comma list, defaults to the three administrators
+ *   ROSTER_FILE        CSV of the institute's room allocation: name,email,room,password_hash (default server/roster/hostelA-roster.csv)
  *   DATA_DIR           where db.json and the floor map are kept (default server/data)
  *   ALLOWED_ORIGINS    optional comma list of extra site addresses allowed to call the API (a front end that proxies /api here)
  *   NODE_ENV=production turns on Secure cookies and disables the dev login
@@ -42,6 +43,42 @@ async function googleVerify(token, clientId) {
   return { email: norm(t.email), name };
 }
 
+/* ---------- roster + passwords ---------- */
+const DOMAIN = 'thapar.edu';
+const emailDomain = e => { const m = /^[^@\s]+@([^@\s]+)$/.exec(e); return m ? m[1] : ''; };
+function parseCsv(text) {                                                                   // quotes, commas and newlines inside quotes
+  const rows = []; let row = [], f = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"') { if (text[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += c; }
+    else if (c === '"') q = true;
+    else if (c === ',') { row.push(f); f = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(f); f = ''; if (row.some(x => x.trim())) rows.push(row); row = []; }
+    else f += c;
+  }
+  row.push(f); if (row.some(x => x.trim())) rows.push(row); return rows;
+}
+/** email -> { name, room, hash }. Bad rows (wrong domain, bad room, duplicate email) are skipped and counted, never trusted. */
+function loadRoster(src) {
+  const map = new Map(), skipped = [];
+  const rows = Array.isArray(src) ? src : (() => { const r = parseCsv(String(src || '').replace(/^﻿/, '')); const h = (r.shift() || []).map(x => x.trim().toLowerCase()); return r.map(c => Object.fromEntries(h.map((k, i) => [k, (c[i] || '').trim()]))); })();
+  for (const r of rows) {
+    const email = norm(r.email), blk = blockOf(r.room);
+    if (emailDomain(email) !== DOMAIN || !blk || map.has(email)) { skipped.push(email || '(blank)'); continue; }
+    map.set(email, { name: String(r.name || email.split('@')[0]).slice(0, 80), room: blk.room, hash: r.password_hash || '' });
+  }
+  return { map, skipped };
+}
+const DUMMY_HASH = 'scrypt$' + '00'.repeat(16) + '$' + '00'.repeat(32);
+const scrypt = (pw, salt) => new Promise((ok, no) => crypto.scrypt(String(pw), salt, 32, { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }, (e, k) => (e ? no(e) : ok(k))));
+/** Format: scrypt$<salt hex>$<key hex>. Spends the same work for unknown accounts, so timing does not reveal who exists. */
+async function checkPassword(pw, stored) {
+  const good = /^scrypt\$[0-9a-f]{32}\$[0-9a-f]{64}$/.test(stored || ''), p = (good ? stored : DUMMY_HASH).split('$');
+  const key = await scrypt(pw, Buffer.from(p[1], 'hex')), want = Buffer.from(p[2], 'hex');
+  return good && crypto.timingSafeEqual(key, want);
+}
+async function hashPassword(pw) { const salt = crypto.randomBytes(16); return 'scrypt$' + salt.toString('hex') + '$' + (await scrypt(pw, salt)).toString('hex'); }
+
 function createApp(opts = {}) {
   const env = process.env, prod = env.NODE_ENV === 'production';
   const cfg = {
@@ -52,6 +89,7 @@ function createApp(opts = {}) {
     secure: opts.secure != null ? opts.secure : prod,
     trustProxy: opts.trustProxy != null ? opts.trustProxy : env.TRUST_PROXY === '1',
     origins: (opts.origins || (env.ALLOWED_ORIGINS ? env.ALLOWED_ORIGINS.split(',') : [])).map(s => s.trim().replace(/\/+$/, '')).filter(Boolean),   // extra site addresses allowed to call the API (e.g. a front end that proxies /api here)
+    rosterFile: opts.rosterFile || env.ROSTER_FILE || path.join(__dirname, 'roster', 'hostelA-roster.csv'),
     verify: opts.verifyGoogle || googleVerify,
     idleMs: opts.idleMs || 2 * 3600e3, absMs: opts.absMs || 12 * 3600e3,
     maxMap: opts.maxMap || 8 * 1024 * 1024, authLimit: opts.authLimit || 10, apiLimit: opts.apiLimit || 300,
@@ -62,15 +100,21 @@ function createApp(opts = {}) {
   try { db = Object.assign(db, JSON.parse(fs.readFileSync(dbFile, 'utf8'))); } catch (e) { /* first run */ }
   function save() { const tmp = dbFile + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(db)); fs.renameSync(tmp, dbFile); }
   const isAdmin = email => cfg.admins.includes(norm(email));
+  let roster = { map: new Map(), skipped: [] };
+  try { roster = loadRoster(opts.roster || fs.readFileSync(cfg.rosterFile, 'utf8')); } catch (e) { console.error('Roster not loaded (' + e.message + '): only administrators can sign in.'); }
+  if (roster.skipped.length) console.error(`Roster: ${roster.skipped.length} row(s) skipped (wrong domain, bad room or duplicate email).`);
+  const passwordLogin = [...roster.map.values()].some(r => r.hash);
+  /** Who may use the site: the administrators, and students whose official @thapar.edu address is on the room allocation list. */
+  const eligible = email => isAdmin(email) || (emailDomain(norm(email)) === DOMAIN && roster.map.has(norm(email)));
 
   /* ---------- helpers ---------- */
   class HttpErr extends Error { constructor(code, msg, extra) { super(msg); this.code = code; this.extra = extra; } }
   const hits = new Map();
-  function limit(key, max, windowMs) {
+  function limit(key, max, windowMs, msg, peek) {                                              // peek: check only, record nothing (used for failed-login counting)
     const now = Date.now(); let a = hits.get(key); if (!a) hits.set(key, a = []);
     while (a.length && now - a[0] > windowMs) a.shift();
-    if (a.length >= max) throw new HttpErr(429, 'Too many requests. Please wait a moment and try again.');
-    a.push(now);
+    if (a.length >= max) throw new HttpErr(429, msg || 'Too many requests. Please wait a moment and try again.');
+    if (!peek) a.push(now);
     if (hits.size > 5000) for (const [k, v] of hits) if (!v.length || now - v[v.length - 1] > windowMs) hits.delete(k);
   }
   const ipOf = req => (cfg.trustProxy && req.headers['x-forwarded-for'] ? String(req.headers['x-forwarded-for']).split(',')[0].trim() : req.socket.remoteAddress) || '?';
@@ -116,7 +160,7 @@ function createApp(opts = {}) {
     if (!s) return null;
     if (now - s.created > cfg.absMs || now - s.last > cfg.idleMs) { delete db.sessions[k]; save(); return null; }
     if (now - s.last > 60e3) { s.last = now; save(); }
-    const user = db.users[s.email]; if (!user) return null;
+    const user = db.users[s.email]; if (!user || !eligible(s.email)) return null;
     return { key: k, user };
   }
   function need(req) { const s = session(req); if (!s) throw new HttpErr(401, 'Please sign in.'); return s; }
@@ -124,13 +168,15 @@ function createApp(opts = {}) {
   function needStudent(req) { const s = need(req); if (s.user.role !== 'student') throw new HttpErr(403, 'Switch to the Student role first.'); return s; }
   function userView(u) {
     const admin = isAdmin(u.email), b = u.room ? blockOf(u.room) : null;
-    return { email: u.email, name: u.name, allowedRole: admin ? 'admin' : 'student', allowedRoles: admin ? ['admin', 'student'] : ['student'], role: u.role || null, room: u.room || null, block: b ? { id: b.id, floor: b.floor, index: b.idx, rooms: b.rooms } : null };
+    return { email: u.email, name: u.name, allowedRole: admin ? 'admin' : 'student', allowedRoles: admin ? ['admin', 'student'] : ['student'], role: u.role || null, room: u.room || null, roomLocked: roster.map.has(u.email), block: b ? { id: b.id, floor: b.floor, index: b.idx, rooms: b.rooms } : null };
   }
   function login(req, res, email, name) {
     email = norm(email); if (!/^[^@\s]{1,64}@[^@\s]{1,255}$/.test(email) || email.length > 254) throw new HttpErr(400, 'Invalid email.');
-    const u = db.users[email] || (db.users[email] = { email, name: '', created: Date.now() });
-    u.name = String(name || u.name || email.split('@')[0]).slice(0, 80); u.lastLogin = Date.now();
-    if (isAdmin(email)) u.role = u.role === 'admin' ? 'admin' : null; else if (u.role === 'admin') u.role = null;
+    if (!eligible(email)) throw new HttpErr(403, emailDomain(email) === DOMAIN ? 'Your email is not on the hostel room allocation list. Contact the hostel office.' : 'Only @thapar.edu accounts can sign in.');
+    const r = roster.map.get(email), u = db.users[email] || (db.users[email] = { email, name: '', created: Date.now() });
+    u.name = String(r ? r.name : name || u.name || email.split('@')[0]).slice(0, 80); u.lastLogin = Date.now();
+    if (r) u.room = r.room;                                                                    // the official allocation always wins over anything stored earlier
+    if (isAdmin(email)) u.role = u.role === 'admin' ? 'admin' : null; else u.role = 'student';
     newSession(req, res, email); return u;
   }
 
@@ -146,7 +192,8 @@ function createApp(opts = {}) {
       if (!b || !Number.isInteger(b.f) || !Number.isInteger(b.b) || b.f < 1 || b.f > FLOORS || b.b < 1 || b.b > BLOCKS) bad('block id');
       const k = b.f + '-' + b.b; if (seen.has(k)) bad('duplicate block'); seen.add(k);
       if (!Array.isArray(b.days) || b.days.length > 400) bad('days');
-      return { f: b.f, b: b.b, days: b.days.map(d => { if (!Array.isArray(d) || !isDate(d[0]) || !num(d[1], 0, 1e6) || !num(d[2], 0, 1e6) || !num(d[3], 0, 100)) bad('day row'); return [d[0], +d[1].toFixed(2), +d[2].toFixed(2), Math.round(d[3])]; }) };
+      const cat = ['repeat', 'average', 'good'].includes(b.c) ? b.c : null, od = Number.isInteger(b.od) && b.od >= 0 && b.od <= 400 ? b.od : 0;
+      return { f: b.f, b: b.b, c: cat, od, days: b.days.map(d => { if (!Array.isArray(d) || !isDate(d[0]) || !num(d[1], 0, 1e6) || !num(d[2], 0, 1e6) || !num(d[3], 0, 100)) bad('day row'); return [d[0], +d[1].toFixed(2), +d[2].toFixed(2), Math.round(d[3])]; }) };
     });
     return { hostel: String(p.hostel || 'Agira Hall').slice(0, 60), gran: p.gran, rate: p.rate, baselineDay: p.baselineDay, from: p.from, to: p.to, demo: !!p.demo, blocks };
   }
@@ -167,16 +214,26 @@ function createApp(opts = {}) {
     limit('api:' + ipOf(req), cfg.apiLimit, 60e3);
     const only = (...ms) => { if (!ms.includes(m)) throw new HttpErr(405, 'Method not allowed.', { allow: ms.join(', ') }); };
 
-    if (p === '/api/config') { only('GET'); return send(req, res, 200, { googleClientId: cfg.clientId || null, devLogin: cfg.devLogin, admins: undefined }); }
+    if (p === '/api/config') { only('GET'); return send(req, res, 200, { googleClientId: cfg.clientId || null, devLogin: cfg.devLogin, passwordLogin, domain: '@' + DOMAIN }); }
     if (p === '/api/auth/google') {
       only('POST'); limit('auth:' + ipOf(req), cfg.authLimit, 15 * 60e3);
       const b = await readJson(req); if (typeof b.token !== 'string' || b.token.length < 10 || b.token.length > 4096) throw new HttpErr(400, 'Missing token.');
       let who; try { who = await cfg.verify(b.token, cfg.clientId); } catch (e) { throw new HttpErr(401, 'Google sign-in could not be verified.'); }
       return send(req, res, 200, { user: userView(login(req, res, who.email, who.name)) });
     }
+    if (p === '/api/auth/password') {
+      only('POST'); limit('auth:' + ipOf(req), cfg.authLimit, 15 * 60e3);
+      const b = await readJson(req); if (typeof b.email !== 'string' || typeof b.password !== 'string' || b.email.length > 254 || b.password.length < 1 || b.password.length > 200) throw new HttpErr(400, 'Enter your email and password.');
+      if (!passwordLogin) throw new HttpErr(503, 'Password sign-in is not switched on yet. Use Continue with Google.');
+      const email = norm(b.email), r = roster.map.get(email), lockKey = 'pw:' + email, lockMsg = 'Too many wrong passwords for this account. Try again in 15 minutes.';
+      if (r) limit(lockKey, 5, 15 * 60e3, lockMsg, true);                                      // per-account lockout, counts failures only
+      const ok = await checkPassword(b.password, r && r.hash);
+      if (!ok || !r) { if (r) limit(lockKey, 5, 15 * 60e3, lockMsg); throw new HttpErr(401, 'Email or password is incorrect.'); }
+      return send(req, res, 200, { user: userView(login(req, res, email, r.name)) });
+    }
     if (p === '/api/auth/dev') {
       if (!cfg.devLogin) throw new HttpErr(404, 'Not found.');
-      only('POST'); limit('auth:' + ipOf(req), cfg.authLimit * 10, 15 * 60e3); const b = await readJson(req);
+      only('POST'); limit('authdev:' + ipOf(req), cfg.authLimit * 10, 15 * 60e3); const b = await readJson(req);
       return send(req, res, 200, { user: userView(login(req, res, b.email, b.name)) });
     }
     if (p === '/api/auth/logout') {
@@ -191,6 +248,7 @@ function createApp(opts = {}) {
     if (p === '/api/student/room') {
       only('POST'); const s = needStudent(req), b = await readJson(req), blk = blockOf(b.room);
       if (!blk) throw new HttpErr(400, 'That room number does not exist in Hostel A. Use a number like 755 (floors 1 to 8, rooms 01 to 58).');
+      if (roster.map.has(s.user.email)) throw new HttpErr(409, 'Your room comes from the official hostel allocation and cannot be changed here.');
       if (s.user.room) throw new HttpErr(409, 'Your room is already saved and cannot be changed here. Ask an administrator.');
       limit('room:' + s.user.email, 10, 3600e3);
       if (Object.values(db.users).filter(u => u.room === blk.room).length >= MAX_PER_ROOM) throw new HttpErr(409, 'That room already has the maximum number of residents registered.');
@@ -200,7 +258,7 @@ function createApp(opts = {}) {
       only('GET'); const s = needStudent(req); if (!s.user.room) throw new HttpErr(409, 'Enter your room number first.');
       const blk = blockOf(s.user.room), pub = db.published;                                   // the block always comes from the session, never from the request
       const out = { block: { id: blk.id, floor: blk.floor, index: blk.idx, rooms: blk.rooms, nRooms: blk.nRooms }, published: !!pub };
-      if (pub) { const e = pub.blocks.find(x => x.f === blk.floor && x.b === blk.idx); Object.assign(out, { meta: { hostel: pub.hostel, gran: pub.gran, rate: pub.rate, baselineDay: pub.baselineDay, from: pub.from, to: pub.to, demo: pub.demo, publishedAt: pub.publishedAt }, days: e ? e.days : [] }); }
+      if (pub) { const e = pub.blocks.find(x => x.f === blk.floor && x.b === blk.idx); Object.assign(out, { meta: { hostel: pub.hostel, gran: pub.gran, rate: pub.rate, baselineDay: pub.baselineDay, from: pub.from, to: pub.to, demo: pub.demo, publishedAt: pub.publishedAt }, days: e ? e.days : [], cat: e ? e.c || null : null, offDays: e ? e.od || 0 : 0 }); }
       return send(req, res, 200, out);
     }
     if (p === '/api/admin/publish') {
@@ -269,10 +327,10 @@ function createApp(opts = {}) {
     }
   });
   server.requestTimeout = 30e3; server.headersTimeout = 10e3; server.maxHeadersCount = 50;
-  return { server, cfg, db: () => db, save };
+  return { server, cfg, db: () => db, save, roster: roster.map };
 }
 
-module.exports = { createApp, blockOf, DEFAULT_ADMINS };
+module.exports = { createApp, blockOf, DEFAULT_ADMINS, hashPassword, loadRoster };
 if (require.main === module) {
   const app = createApp(), port = +process.env.PORT || 8080;
   app.server.listen(port, process.env.HOST || '0.0.0.0', () => console.log(`Twinergy on http://localhost:${port}` + (app.cfg.clientId ? '' : ' (GOOGLE_CLIENT_ID not set: Google sign-in is off)') + (app.cfg.devLogin ? ' [DEV LOGIN ON]' : '')));

@@ -3,7 +3,7 @@ window.App = (function () {
   const S = window.Store, C = window.CFG, V = window.V, I = window.icon, Api = window.Api;
   const $ = id => document.getElementById(id);
   const screen = $('screen'), phone = $('phone'), sheet = $('sheet'), scrim = $('scrim');
-  const auth = { state: 'loading', user: null, cfg: null, err: '', busy: false, sel: null, draft: '' };
+  const auth = { state: 'loading', user: null, cfg: null, err: '', busy: false, sel: null, draft: '', mode: 'google' };
   let stu = { data: null, err: '', busy: false };
   let seen = new Set(), last = { hdr: '', tabs: '', body: '', key: '' }, toastT = 0, tokenClient = null, gisReady = false;
   const TABS = ['overview', 'wifi', 'savings', 'floors', 'alerts', 'reports'];
@@ -26,11 +26,12 @@ window.App = (function () {
     const st = S.get(), dark = st.theme === 'dark';
     screen.classList.toggle('app', !!st.session);
     if (!st.session) {
-      const key = ['login', auth.state, auth.err, auth.busy, auth.sel, dark, auth.cfg && auth.cfg.googleClientId, auth.cfg && auth.cfg.devLogin, auth.user && auth.user.email].join('|');
+      const key = ['login', auth.state, auth.err, auth.busy, auth.sel, auth.mode, dark, auth.cfg && auth.cfg.googleClientId, auth.cfg && auth.cfg.devLogin, auth.cfg && auth.cfg.passwordLogin, auth.user && auth.user.email].join('|');
       if (last.key === key && !force) return;
       last = { hdr: '', tabs: '', body: '', key };
       unmountTabs(); screen.innerHTML = V.login(Object.assign({}, auth, { draft: auth.draft }), dark);
       const rm = $('rm-in'); if (rm) { rm.value = auth.draft; if (!auth.busy) rm.focus(); }
+      const pe = $('pw-email'); if (pe) { pe.value = auth.pwEmail || ''; if (!auth.busy) ($('pw-pass') && pe.value ? $('pw-pass') : pe).focus(); }
       return;
     }
     const role = st.session.role, tab = role === 'admin' ? (TABS.includes(st.tab) ? st.tab : 'overview') : 'main';
@@ -94,6 +95,13 @@ window.App = (function () {
     });
     setAuth({ busy: true, err: '' }); tokenClient.requestAccessToken({ prompt: 'select_account' });
   }
+  async function passwordSignIn() {
+    const em = $('pw-email'), pw = $('pw-pass'); if (auth.busy || !em || !pw) return;
+    if (!em.value.trim() || !pw.value) return setAuth({ err: 'Enter your email and password.' });
+    const email = em.value.trim(), pass = pw.value; pw.value = ''; auth.pwEmail = email;
+    setAuth({ busy: true, err: '' });
+    try { applyUser((await Api.password(email, pass)).user, true); } catch (e) { setAuth({ busy: false, err: e.message }); }
+  }
   async function init() {
     try {
       auth.cfg = await Api.config();
@@ -130,7 +138,7 @@ window.App = (function () {
     $('fl-day').onchange = e => { d = e.target.value; draw(); }; $('fl-per').onchange = e => { p = +e.target.value; draw(); };
   }
   function reportSheet() {
-    openSheet(`<h2>${I('camera', 21)}Report Issue</h2><p class="lead">Flag a room where HVAC is running with nobody inside. It is saved on the server and appears in Alerts.</p>
+    openSheet(`<h2>${I('camera', 21)}Report Issue</h2><p class="lead">Flag a room where lights, fans or an AC are running with nobody inside. It is saved on the server and appears in Alerts.</p>
       <label class="fl" for="ri-room">Room</label><input class="field" id="ri-room" inputmode="numeric" maxlength="3" placeholder="755" autocomplete="off">
       <label class="fl" for="ri-note">Note (optional)</label><textarea class="field" id="ri-note" maxlength="300" placeholder="AC running, lights off, door locked"></textarea>
       <div id="ri-err"></div><div class="btnrow"><button class="btn block" id="ri-go">${I('send', 16)}Submit report</button></div>`);
@@ -182,6 +190,8 @@ window.App = (function () {
     }
     else if (act === 'switch') { closeSheet(); S.set({ session: null }); unmountTabs(); last.key = ''; setAuth({ state: 'pick', sel: null, err: '', busy: false }); }
     else if (act === 'google') googleSignIn();
+    else if (act === 'mode') setAuth({ mode: el.dataset.mode === 'password' ? 'password' : 'google', err: '' });
+    else if (act === 'pwlogin') passwordSignIn();
     else if (act === 'devlogin') { const em = $('dev-email').value.trim(); if (!em) return; setAuth({ busy: true, err: '' }); try { applyUser((await Api.dev(em, '')).user, true); } catch (er) { setAuth({ busy: false, err: er.message }); } }
     else if (act === 'room-go') {
       const v = $('rm-in').value.trim(); auth.draft = v; if (auth.busy) return;
@@ -204,7 +214,8 @@ window.App = (function () {
     else if (act === 'install') { if (installEv) { installEv.prompt(); installEv = null; closeSheet(); } }
     else if (act === 'reset') { S.reset(); seen = new Set(); last.body = ''; last.hdr = ''; last.tabs = ''; render(); closeSheet(); toast('Demo data reset'); }
   });
-  phone.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'rm-in') { e.preventDefault(); const b = screen.querySelector('[data-act=room-go]'); if (b) b.click(); } });
+  phone.addEventListener('input', e => { if (e.target.id === 'pw-email') auth.pwEmail = e.target.value; });
+  phone.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.target.id === 'rm-in' || e.target.id === 'pw-pass' || e.target.id === 'pw-email')) { e.preventDefault(); const b = screen.querySelector(e.target.id === 'rm-in' ? '[data-act=room-go]' : '[data-act=pwlogin]'); if (b) b.click(); } });
   phone.addEventListener('change', e => {
     if (e.target.id === 'stu-day') { window.Student.setDay(e.target.value); last.body = ''; render(); }
     else if (e.target.id === 'stu-mon') { window.Student.setMonth(e.target.value); last.body = ''; render(); }

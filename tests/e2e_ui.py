@@ -2,7 +2,8 @@
 import os, sys, socket, subprocess, tempfile, time, struct, zlib
 from playwright.sync_api import sync_playwright
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ADMIN, STU = 'nsingh1_be23@thapar.edu', 'someone.student@example.com'
+ADMIN, STU = 'nsingh1_be23@thapar.edu', 'student@thapar.edu'
+PW = 'Test-Pass-123'
 res = []
 def check(name, ok, info=''):
     res.append(ok); print(('PASS ' if ok else 'FAIL ') + name + (' - ' + str(info) if info and not ok else ''))
@@ -12,7 +13,9 @@ def png(path):
     open(path, 'wb').write(b'\x89PNG\r\n\x1a\n' + ch(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + ch(b'IDAT', zlib.compress(raw)) + ch(b'IEND', b''))
 s = socket.socket(); s.bind(('127.0.0.1', 0)); port = s.getsockname()[1]; s.close()
 tmp = tempfile.mkdtemp(); png(tmp + '/map.png')
-srv = subprocess.Popen(['node', 'server/server.js'], cwd=ROOT, env={**os.environ, 'PORT': str(port), 'DEV_LOGIN': '1', 'DATA_DIR': tmp + '/data', 'NODE_ENV': 'development'}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+pwhash = subprocess.check_output(['node', 'tools/hash_password.js', PW], cwd=ROOT).decode().strip()
+open(tmp + '/roster.csv', 'w').write('name,email,room,password_hash\n' + ''.join(f'Test {t},{t}.{STU},755,{pwhash}\n' for t in ('desktop', 'mobile')) + 'Other Student,other@thapar.edu,101,\n')
+srv = subprocess.Popen(['node', 'server/server.js'], cwd=ROOT, env={**os.environ, 'PORT': str(port), 'DEV_LOGIN': '1', 'DATA_DIR': tmp + '/data', 'ROSTER_FILE': tmp + '/roster.csv', 'NODE_ENV': 'development'}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 URL = f'http://127.0.0.1:{port}/'; time.sleep(1.5)
 def login(b, email, vp):
     pg = b.new_context(bypass_csp=True, viewport=vp).new_page(); pg.errs = []
@@ -52,6 +55,12 @@ try:
             check(f'{tag}: map still there after refresh', a.query_selector('img[src*="/api/admin/floormap"], .mapview img, .fmap img') is not None or 'Upload (one time only)' not in a.inner_text('body'))
             check(f'{tag}: no JS errors (admin)', not a.errs, a.errs[:2])
             a.click('[data-act=tab][data-tab=savings]'); a.wait_for_selector('#en-pub'); a.click('#en-pub'); a.wait_for_timeout(1500)
+            sv = a.inner_text('body')
+            check(f'{tag}: savings shows room baseline 28, block max baseline 224 and rooms per block', all(x in sv for x in ['Room baseline', 'Block max baseline', '224 units a day', 'blocks of 8']), sv[:900])
+            check(f'{tag}: savings has the three behaviour categories', all(x in sv for x in ['Repeat offenders', 'Averagers', 'Good / outstanding hostelers']))
+            a.evaluate("()=>document.querySelectorAll('#en-fm details.grp')[0].open=true"); a.wait_for_timeout(300)
+            check(f'{tag}: opening a group shows its category and the room table', a.query_selector('#en-fm .catbox') is not None and a.query_selector('#en-fm .rt-h') is not None)
+            check(f'{tag}: no horizontal scroll (savings)', not a.evaluate("()=>document.documentElement.scrollWidth>innerWidth"))
             check(f'{tag}: admin can publish results to students', 'Published' in a.inner_text('body'), a.inner_text('#en-pubmsg'))
             # admin can also open the student dashboard and switch back
             a.click('[data-act=settings]'); a.click('[data-act=switch]'); a.wait_for_selector('.roles'); a.click('[data-role=student]'); a.click('[data-act=cta]')
@@ -61,20 +70,28 @@ try:
             check(f'{tag}: admin in Student role sees the student dashboard for their block', 'Floor 1' in a.inner_text('.stu-head') and a.query_selector('.tabs [data-tab=floors]') is None, a.inner_text('.stu-head'))
             a.click('[data-act=settings]'); a.click('[data-act=switch]'); a.wait_for_selector('.roles'); a.click('[data-role=admin]'); a.click('[data-act=cta]'); a.wait_for_selector('.tabs')
             check(f'{tag}: admin can switch back to Administrator', a.query_selector('.tabs [data-tab=floors]') is not None)
-            # ---- student
+            # ---- denied sign-ins
+            for bad_em, why in [(f'nobody.{tag}@thapar.edu', 'not on the list'), (f'someone.{tag}@gmail.com', 'not thapar.edu')]:
+                dn = b.new_context(bypass_csp=True, viewport=vp).new_page(); dn.goto(URL); dn.wait_for_selector('.google'); dn.fill('#dev-email', bad_em); dn.click('[data-act=devlogin]'); dn.wait_for_selector('.err'); dn.wait_for_timeout(300)
+                check(f'{tag}: {why} -> refused with a clear message', 'allocation list' in dn.inner_text('.login') or 'thapar.edu' in dn.inner_text('.login'), dn.inner_text('.login')[-200:])
+            # ---- student by email + password
             em = f'{tag}.{STU}'
-            st = login(b, em, vp); st.wait_for_selector('.role')
-            names = st.inner_text('.roles').lower()
-            check(f'{tag}: non-admin sees Student only', 'student' in names and 'administrator' not in names and 'guard' not in names, names)
-            st.click('[data-act=role]'); st.click('[data-act=cta]'); st.wait_for_selector('#rm-in')
-            for bad in ['999', 'abc', '859', '700']:
-                st.fill('#rm-in', bad); st.click('[data-act=room-go]'); st.wait_for_timeout(500)
-                check(f'{tag}: room "{bad}" rejected', st.query_selector('#rm-in') is not None and len(st.inner_text('#rm-err').strip()) > 0, st.inner_text('#rm-err'))
-            st.fill('#rm-in', '755'); st.click('[data-act=room-go]'); st.wait_for_selector('.stu-head'); st.wait_for_timeout(800)
+            pw = b.new_context(bypass_csp=True, viewport=vp).new_page(); pw.errs = []; pw.on('pageerror', lambda e: pw.errs.append(str(e)))
+            pw.goto(URL); pw.wait_for_selector('.google'); pw.click('[data-act=mode]'); pw.wait_for_selector('#pw-email')
+            check(f'{tag}: password form shown', pw.query_selector('#pw-pass') is not None and pw.query_selector('[data-act=google]') is None)
+            pw.fill('#pw-email', em); pw.fill('#pw-pass', 'wrong-password'); pw.click('[data-act=pwlogin]'); pw.wait_for_selector('.err')
+            check(f'{tag}: wrong password refused', 'incorrect' in pw.inner_text('.err').lower(), pw.inner_text('.err'))
+            pw.fill('#pw-pass', PW); pw.press('#pw-pass', 'Enter'); pw.wait_for_selector('.stu-head', timeout=10000)
+            check(f'{tag}: password sign-in lands on the allocated block', 'Floor 7' in pw.inner_text('.stu-head') and 'Block 7' in pw.inner_text('.stu-head'), pw.inner_text('.stu-head'))
+            check(f'{tag}: no JS errors (password)', not pw.errs, pw.errs[:2])
+            # ---- student by Google-style login (dev stand-in)
+            st = login(b, em, vp); st.wait_for_selector('.stu-head', timeout=10000); st.wait_for_timeout(800)
             h = st.inner_text('.stu-head')
-            check(f'{tag}: 755 -> Floor 7 Block 7, rooms 749-756', 'Floor 7' in h and 'Block 7' in h and '749' in h and '756' in h, h)
+            check(f'{tag}: roster maps the email straight to room 755 (Floor 7 Block 7, rooms 749-756), no room entry', 'Floor 7' in h and 'Block 7' in h and '749' in h and '756' in h and 'room is 755' in h and st.query_selector('#rm-in') is None, h)
             txt = st.inner_text('body')
             check(f'{tag}: dashboard has the required cards', all(x in txt.lower() for x in ['my block', 'electricity consumed', 'electricity wasted', 'potential savings', 'daily wastage', 'monthly wastage']), txt[:1500])
+            check(f'{tag}: student sees no estimates note', 'not meter readings' not in txt)
+            check(f'{tag}: student sees a behaviour category card', st.query_selector('.catcard') is not None and any(k in st.inner_text('.catcard') for k in ['Repeat offender', 'Averager', 'Outstanding']), txt[:600])
             check(f'{tag}: no tabs / admin items for student', st.query_selector('.tabs [data-tab=floors]') is None and 'Inspect Floor' not in txt)
             check(f'{tag}: no horizontal scroll (student)', not st.evaluate("()=>document.documentElement.scrollWidth>innerWidth"))
             st.reload(); st.wait_for_selector('.stu-head', timeout=10000)

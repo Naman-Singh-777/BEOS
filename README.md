@@ -10,7 +10,7 @@ The app is plain HTML, CSS and JavaScript with no build step. The occupancy pipe
 
 Sign in with Google. The role menu then offers **Administrator** (only the three listed emails) or **Student** (everyone else). There is no Security Guard role.
 
-- **Student:** enters a room number once (for example 755). The server maps it to the electrical block (Floor 7, Block 7, rooms 749 to 756) and from then on the student sees only that block: **My Block**, electricity consumed, wasted, potential savings (₹10 a unit), daily wastage for a chosen day, monthly wastage for a chosen month, and a chart. Nothing else is reachable.
+- **Student:** signs in with the official thapar.edu account; the room allocation list gives the room (for example 755). The server maps it to the electrical block (Floor 7, Block 7, rooms 749 to 756) and from then on the student sees only that block: **My Block**, electricity consumed, wasted, potential savings (₹10 a unit), daily wastage for a chosen day, monthly wastage for a chosen month, and a chart. Nothing else is reachable.
 - **Administrator:** Overview, Wi-Fi, Savings, Floors, Alerts and Reports.
   - **Savings** (Hostel A only): upload the Wi-Fi occupancy file and the hostel's electricity bill; the page shows units used and wasted, rupees that could be saved, and every group of 8 wired rooms as a drop-down with its occupancy blocks and a used/wasted bar chart. **Publish to students** sends the block figures to the student dashboards.
   - **Floors:** Inspect Floor, Report Issue, Routes & Floor Map, and the one-time floor map upload (below).
@@ -108,6 +108,7 @@ The server (`server/server.js`) serves the site and the API from one origin, so 
 | --- | --- |
 | `GOOGLE_CLIENT_ID` | OAuth web client ID from Google Cloud. Add the site's address as an authorized JavaScript origin. Required for Google sign-in. |
 | `ADMIN_EMAILS` | Optional comma-separated list that replaces the three built-in administrators. |
+| `ROSTER_FILE` | The institute's room allocation CSV (`name,email,room,password_hash`). Defaults to `server/roster/hostelA-roster.csv`, which holds made-up names. Point this at the real file (on Render, a Secret File) and keep real data out of git. |
 | `DATA_DIR` | Where `db.json` and the floor map live. Put it on the persistent disk. |
 | `NODE_ENV=production` | Secure cookies, HSTS. Also turns the dev login off. |
 | `ALLOWED_ORIGINS` | Optional. Addresses of a front end that proxies `/api` to this server (for example the Vercel site), so its requests pass the same-origin check. |
@@ -118,11 +119,15 @@ The server (`server/server.js`) serves the site and the API from one origin, so 
 ### Rooms, roles and rules
 
 - **Room to block:** rooms are `FRR` (floor 1 to 8, room 01 to 58). Rooms 1 to 8 on a floor are Block 1, 9 to 16 Block 2, and so on; 57 and 58 form a block of 2. 755 is Floor 7, Block 7, rooms 749 to 756.
-- **Student:** the room is saved once (a second change gets a 409). The block is taken from the signed-in account on the server, never from the request, so changing a room or a URL shows nothing else. At most 4 accounts can claim one room. The first claim is not verified; to stop someone claiming another's room, pre-assign rooms to accounts.
+- **Who can sign in:** the administrators, and students whose official `@thapar.edu` address is on the allocation list (exact domain; `thapar.edu.evil.com`, `sub.thapar.edu` and Gmail are refused). A `@thapar.edu` address that is not on the list is refused with a message to contact the hostel office. Taking someone off the list ends their session.
+- **Room allocation:** the roster maps each email to a room (2 students per room for rooms 101 to 858 in the sample, 928 rows). At sign-in the room comes from the roster, always, so a student never types or changes it and cannot see another block. `python3 tools/make_roster.py` regenerates the sample (names are invented). An administrator who is not on the list still picks a room once to preview the student screen.
+- **Student:** the block is taken from the signed-in account on the server, never from the request, so changing a URL shows nothing else.
+- **Email and password:** the sign-in page also offers the institute's email and password. Passwords are never stored in the clear: put a scrypt hash in the roster's `password_hash` column (`node tools/hash_password.js '<password>'` prints one). Until any hash exists the option explains that it is not switched on. Five wrong passwords lock that account for 15 minutes, unknown and known accounts get the same answer, and the IP address is rate limited too.
+- **Behaviour categories:** the bill is split equally, so blocks are told apart by the units that occupancy cannot explain (waste per room per day). Step 1: below 90% of the hostel average is **good / outstanding**. Step 2: at or above it is a **repeat offender** if on 7 or more days the unexplained draw reached 25% of the 28-unit room baseline, otherwise an **averager**. The thresholds are constants at the top of the category code in `js/energy.js`. Each block opens into a room table (hours in the room, empty days, billed units, wasted units) and students see only their own block's category.
 - **Administrator:** only the listed emails. Students are refused on every admin route.
 - **Floor map:** an administrator uploads it once (PNG, JPEG or WebP, 1 KB to 8 MB, checked by content, not file name). After that it is view-only with zoom: the server refuses a second upload, replace or delete (PUT, PATCH and DELETE get 405). Only administrators can fetch it. It survives refreshes and sign-ins because it is stored on the server disk.
 - **Sessions:** random id in an HttpOnly, SameSite=Strict cookie (Secure when served over https), 2 hours idle and 12 hours at most; a fresh id at every sign-in. Changing requests need an `X-Twinergy` header and a matching Origin. Sign-in is rate limited. There is a strict Content-Security-Policy and the usual security headers.
-- **Publishing:** the administrator's browser computes the Savings result and **Publish to students** sends each block's daily used, wasted and occupancy figures. The server checks and stores only those figures.
+- **Publishing:** the administrator's browser computes the Savings result and **Publish to students** sends each block's daily used, wasted and occupancy figures and its category. The server checks and stores only those figures.
 - **Future sensors:** the publish format is per block per day (`[date, unitsUsed, unitsWasted, occupancy%]`), so real meter readings can replace the estimate later without changing the student screens.
 
 ### Front end on Vercel, backend on Render
@@ -137,7 +142,9 @@ The server (`server/server.js`) serves the site and the API from one origin, so 
 
 ```
 index.html        app shell
-server/server.js  backend: sign-in, roles, room to block, publishing, floor map
+server/server.js  backend: sign-in, roster, roles, room to block, publishing, floor map
+server/roster/    room allocation CSV (not served to browsers)
+tools/make_roster.py, tools/hash_password.js  roster generator, password hash helper
 manifest.webmanifest, sw.js   install and offline support
 css/app.css       styles, light and dark
 js/api.js         calls to the backend

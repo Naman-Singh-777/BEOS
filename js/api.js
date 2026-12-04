@@ -12,7 +12,7 @@ window.Api = (function () {
   }
   return {
     config: () => call('GET', '/api/config'), me: () => call('GET', '/api/me'),
-    google: token => call('POST', '/api/auth/google', { token }), dev: (email, name) => call('POST', '/api/auth/dev', { email, name }),
+    google: token => call('POST', '/api/auth/google', { token }), password: (email, password) => call('POST', '/api/auth/password', { email, password }), dev: (email, name) => call('POST', '/api/auth/dev', { email, name }),
     logout: () => call('POST', '/api/auth/logout'), role: role => call('POST', '/api/role', { role }), room: room => call('POST', '/api/student/room', { room }),
     block: () => call('GET', '/api/student/block'),
     publish: results => call('POST', '/api/admin/publish', { results }), published: () => call('GET', '/api/admin/publish'),

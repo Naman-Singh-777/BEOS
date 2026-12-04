@@ -4,7 +4,7 @@ window.V = (function () {
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const num = n => Math.round(n).toLocaleString('en-US');
   const clock = t => new Date(t).toLocaleTimeString('en-US');
-  const MSG = 'HVAC is detected to be running in an unoccupied room.';
+  const MSG = 'Appliances look to be running in an unoccupied room.';
 
   /* ---------- login ---------- */
   const ROLES = [
@@ -20,10 +20,16 @@ window.V = (function () {
     if (a.state === 'loading') return `<div class="login">${brand()}<p class="note" style="text-align:center">Checking your session…</p>${foot(dark)}</div>`;
     if (a.state === 'out') {
       const cfg = a.cfg || {}, ready = !!cfg.googleClientId;
-      return `<div class="login">${brand()}<div class="lbl">Sign in</div>
-      <button class="google" data-act="google" ${a.busy || !ready ? 'disabled' : ''}>${I('eye', 20)}<span>${a.busy ? 'Signing in...' : 'Continue with Google'}</span></button>
-      <p class="note" style="text-align:center">Sign in with your Google account. You choose your role on the next page.</p>
-      ${!ready && !cfg.devLogin ? `<div class="err">Google sign-in is not set up on this server yet.</div>` : ''}${err}
+      const pw = a.mode === 'password', dom = cfg.domain || '@thapar.edu';
+      const google = `<button class="google" data-act="google" ${a.busy || !ready ? 'disabled' : ''}>${I('eye', 20)}<span>${a.busy && !pw ? 'Signing in...' : 'Continue with Google'}</span></button>
+      <p class="note" style="text-align:center">Use your official <b>${esc(dom)}</b> Google account. Your room comes from the hostel allocation.</p>`;
+      const pass = `<div class="pwbox"><label class="fl" for="pw-email">Institute email</label><input class="field" id="pw-email" type="email" inputmode="email" autocomplete="username" maxlength="254" placeholder="name${esc(dom)}">
+        <label class="fl" for="pw-pass">Password</label><input class="field" id="pw-pass" type="password" autocomplete="current-password" maxlength="200">
+        ${cfg.passwordLogin ? '' : `<p class="note">Password sign-in will switch on once the institute shares its credentials. Until then, use Google.</p>`}
+        <button class="cta" data-act="pwlogin" ${a.busy || !cfg.passwordLogin ? 'disabled' : ''}>${a.busy ? 'Signing in...' : 'Sign in'}</button></div>`;
+      return `<div class="login">${brand()}<div class="lbl">Sign in</div>${pw ? pass : google}
+      <button class="linkbtn alt" data-act="mode" data-mode="${pw ? 'google' : 'password'}">${pw ? 'Use Google instead' : 'Use institute email and password'}</button>
+      ${!ready && !cfg.devLogin && !pw ? `<div class="err">Google sign-in is not set up on this server yet.</div>` : ''}${err}
       ${cfg.devLogin ? `<div class="devbox"><b>Local testing only</b><input class="field" id="dev-email" type="email" placeholder="email" autocomplete="off"><button class="btn sm" data-act="devlogin">Sign in without Google</button></div>` : ''}
       ${foot(dark)}</div>`;
     }
