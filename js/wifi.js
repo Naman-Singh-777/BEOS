@@ -85,10 +85,12 @@ window.Wifi = (function () {
   }
 
   /* ---------- views ---------- */
-  function monitorHtml() {
+  const mon = { floor: 1, day: '' };
+  function monitorHtml() { return window.Energy.monitorHtml(mon) + (Object.keys(S.get().rooms).length ? `<div class="sec"><h2>${I('radio-tower', 17)}Live feed</h2></div>` + liveHtml() : ''); }
+  function liveHtml() {
     const st = S.get(), rooms = Object.values(st.rooms).sort((a, b) => (a.id < b.id ? -1 : 1));
     const L = window.Live;
-    if (!rooms.length) return `<div class="empty glass">${I('wifi-off', 20)}<br>No hostel rooms reporting yet. Start the demo stream, upload a file, or connect a feed from the Live and Data tabs.</div>`;
+    if (!rooms.length) return '';
     const g = { waste: [], watch: [], clear: [] }; rooms.forEach(r => g[classify(r)].push(r));
     const m = S.getModel(), src = { demo: 'Demo stream', http: 'HTTP feed', ws: 'WebSocket feed', off: 'No live feed' }[L.mode];
     const sel = selRoom && st.rooms[selRoom];
@@ -160,10 +162,8 @@ window.Wifi = (function () {
 
   /* ---------- shell ---------- */
   function strip() {
-    const rooms = Object.values(S.get().rooms), g = { waste: 0, watch: 0 };
-    rooms.forEach(r => { const k = classify(r); if (g[k] != null) g[k]++; });
-    const live = window.Live.mode !== 'off';
-    return `<span class="grp"><span class="led ${live ? 'live' : ''}"></span>${live ? 'Live' : 'Idle'}</span><span class="grp">${I('zap', 14)}${g.waste} waste</span><span class="grp">${I('clock', 14)}${g.watch} watching</span><span class="grp">${rooms.length} rooms</span>`;
+    const x = S.get().savings, live = window.Live.mode !== 'off';
+    return `<span class="grp"><span class="led ${live ? 'live' : ''}"></span>${live ? 'Live feed' : x ? (x.demo ? 'Sample data' : 'Your data') : 'No data'}</span>${x ? `<span class="grp">${I('wifi', 14)}${x.sampled} rooms</span><span class="grp">${I('users', 14)}${Math.round(x.occPct)}% occupied</span><span class="grp">${I('zap', 14)}${x.flaggedBlocks} groups flagged</span>` : ''}`;
   }
   function paint(force) {
     if (!root) return;
@@ -186,7 +186,8 @@ window.Wifi = (function () {
   function onClick(e) {
     const el = e.target.closest('[data-wf]'); if (!el) return;
     const a = el.dataset.wf, room = el.dataset.room, st = S.get();
-    if (a === 'sel') { selRoom = selRoom === room ? null : room; paint(true); }
+    if (a === 'mfloor') { mon.floor = +el.dataset.floor; paint(true); }
+    else if (a === 'sel') { selRoom = selRoom === room ? null : room; paint(true); }
     else if (a === 'scan') { if (window.Live.mode === 'off') toast('Start a live feed first'); else { window.Live.evaluate(); toast('Checking all rooms'); } }
     else if (a === 'resolve') {
       const al = S.q.active().find(x => x.room === room);
@@ -208,14 +209,14 @@ window.Wifi = (function () {
       <div class="seg wseg" id="wf-seg"><button data-v="monitor">Monitor</button><button data-v="scenarios">Scenarios</button><button data-v="data">Data</button><button data-v="live">Live</button></div><div id="wf-body" class="wf-body"></div>`;
     body = el.querySelector('#wf-body');
     el.querySelector('#wf-seg').onclick = e => { const b = e.target.closest('button'); if (b && b.dataset.v !== view) setView(b.dataset.v); };
-    el.onclick = onClick;
+    el.onclick = onClick; el.onchange = e => { const t = e.target.closest('[data-wf="mday"]'); if (t) { mon.day = t.value; paint(true); } };
     offStore = S.sub(k => { if (k === 'rooms' || k === 'alerts') schedule(); });
     offLive = window.Live.on(() => { if (root) schedule(); });
     setView(view);
   }
   function unmount() {
     if (offStore) offStore(); if (offLive) offLive(); offStore = offLive = null; clearTimeout(raf); raf = 0;
-    window.Sim.unmount(); if (root) root.onclick = null; root = null; body = null; lastHtml = '';
+    window.Sim.unmount(); if (root) { root.onclick = null; root.onchange = null; } root = null; body = null; lastHtml = '';
   }
   function open(v) { if (v) view = v; }
   return { mount, unmount, open, indicators, confidence, waste, gauge, tone, indBlock, tags, fix, clockOf };

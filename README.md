@@ -9,8 +9,8 @@ The app is plain HTML, CSS and JavaScript with no build step. The occupancy pipe
 ## What you can do
 
 - **Sign in as Admin, Security Guard or Student.** Each role has its own screens.
-- **Admin:** Overview, Wi-Fi, Savings, Alerts and Reports tabs. The Overview lists the hostels (only Hostel A, Agira Hall, has data) and the latest savings result.
-- **Savings tab (Hostel A only):** upload the Wi-Fi occupancy file and the hostel's daily electricity bill (CSV, Excel or PDF, or type the daily units in). The Wi-Fi file covers a sample of rooms; results are scaled to all 464 (8 floors × 58). The report shows the rupees that could have been saved, units wasted, rooms flagged, units per day with the wasted part, a running rupee total, the rooms and floors wasting the most, a room-by-day occupancy map, and whether the bill follows occupancy. A CSV of every room-day can be exported.
+- **Admin:** Overview, Wi-Fi, Savings, Alerts and Reports tabs. The Overview lists the hostels (only Hostel A, Agira Hall, has data; tapping it opens Savings). Overview, Wi-Fi, Alerts and Reports all read the latest Savings result.
+- **Savings tab (Hostel A only):** opens with sample results made from the synthetic Hostel A files. Upload the Wi-Fi occupancy file and the hostel's electricity bill (CSV, Excel or PDF, or type the units in; daily or monthly) to replace them. The report gives units used and wasted per day (or per month), rupees that could be saved, the baseline per room, waste by floor and by group of wired rooms, a closer look at one day, floor-by-floor occupancy maps, and a plain-language check that the bill follows occupancy.
 - **Wi-Fi tab (hostel rooms, Wi-Fi occupancy):**
   - **Monitor** lists every room as Waste Detected, Under Observation or Clear. Each card shows a waste-odds gauge, device count, signal strength, the share of sightings on the room's access point, the rupees, kg of CO₂ and kWh being lost, and a breakdown of the Wi-Fi indicators behind the call. Mark a room resolved or notify its guard from the card.
   - **Scenarios** replays four situations (class ends with the AC on, class ends with the AC off, AC stuck on, people coming and going) as Wi-Fi polls through the same engine.
@@ -90,13 +90,15 @@ The server must allow cross-origin requests (CORS). If the site is served over H
 
 ## How the savings are worked out
 
-1. The saved model (`models/model.json`, not retrained in the browser) scores each room's Wi-Fi windows as occupied or empty.
-2. For each day that is in both files, **units billed ÷ 464 rooms** is one room's share. The highest of those is the baseline: the most a room used all day can draw. The rated maximum of a fully loaded room (2-ton AC, 20 L geyser, fan, exhaust fan, tubelights, small lights, laptop chargers, 24 h) is shown beside it.
-3. A room with enough data that day (default 15 minutes) that was **never occupied and had its AC on** is flagged and charged what an AC-on room drew that day (the share divided by the fraction of rooms with the AC on, capped at the rated maximum).
-4. On days a room was used, the share of its time spent empty with the AC on is charged as idle-hours waste.
-5. The sampled rooms are multiplied by 464 ÷ sampled rooms. Units wasted × price per unit gives the rupees. The price comes from the bill's amount column when it has one (else ₹8.1), and can be overridden.
+Hostel A has 8 floors of 58 rooms. Rooms are wired in groups of 8, so electricity can only be read for a whole group (7 groups of 8 and one of 2 per floor). Only some rooms have Wi-Fi data, so a group is judged from its own sampled rooms when it has any, otherwise from the sampled rooms on its floor.
 
-The bill is for the whole hostel, so per-room figures are estimates, not meter readings. The Wi-Fi file's HVAC column is used when present; otherwise the AC counts as on.
+1. The saved model (`models/model.json`, never retrained in the browser) scores each room's Wi-Fi windows as occupied or empty.
+2. Each room-day becomes the fraction of the day it was occupied, averaged over four parts of the day (morning, afternoon, evening, night).
+3. The bill is for the whole hostel: units billed ÷ 464 rooms is one room's share that day.
+4. The baseline is the highest share over the bill's days (per month for a monthly bill), capped at the rated maximum of a fully loaded room (2-ton AC, 20 L geyser, fan, exhaust fan, lights, chargers, 24 h). It is the most a room occupied all day can use.
+5. People present for a fraction of the day explain about baseline × that fraction. The share above it, times the rooms in the group, is the estimated waste. The AC state is not assumed; the estimate says only that the bill was higher than occupancy explains.
+6. A group is flagged when on at least 1 day in 10 the bill stayed 15% of the baseline above what occupancy explains. Flagged groups raise the Alerts.
+7. Waste × price per unit gives the rupees. The price comes from the bill's amount column when it has one (else ₹8.1) and can be overridden.
 
 The bill reader finds the table and its header row in a CSV or Excel file, keeps any text above the table as bill details, and picks the date and units columns. A "from / to" pair is read as a billing period spread evenly over its days, and a meter-reading column is differenced into daily units. The columns and type can be changed on the page.
 
@@ -123,7 +125,7 @@ js/model.js       gradient-boosted trees: predict, train, cross-validate
 js/worker.js      runs parsing, scoring and training off the main thread
 js/live.js        hostel Wi-Fi feeds: demo, HTTP and WebSocket
 js/energy.js      Savings tab: bill reader (CSV, Excel, PDF, typed), unit mapping and charts
-sample-data/      small sample bill (the 24 MB sample Wi-Fi file is generated with tools/)
+sample-data/      sample bill and the precomputed sample results shown before an upload (the 24 MB sample Wi-Fi file is generated with tools/)
 vendor/pdfjs/     PDF reader, loaded only when a PDF bill is chosen
 js/views.js       screens
 js/wifi.js        Wi-Fi tab (hostel rooms): monitor and scenarios

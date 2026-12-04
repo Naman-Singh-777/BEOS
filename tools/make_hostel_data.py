@@ -44,9 +44,11 @@ def devname(kind):
     if kind == 1: return rng.choice(NAMES)
     return '-'.join(''.join(rng.choice('0123456789ABCDEF') for _ in range(2)) for _ in range(6))
 
+REAL_AP = {755: 'AP-414-755', 756: 'AP-424-756', 757: 'AP-417-757', 758: 'AP-430-758'}
+
 class Room:
     def __init__(self, num):
-        self.num = num; self.ap = f'AP-{rng.randint(401, 439)}-{num}'
+        self.num = num; self.ap = REAL_AP.get(num) or f'AP-{rng.randint(401, 439)}-{num}'   # real rooms keep their recorded access point
         self.u = rng.random(); self.care = rng.random()              # leave order, carelessness rank (persistent)
         self.pool = [(mac(), devname(0 if i == 0 else rng.choice([1, 1, 2])), rng.gauss(-50, 5)) for i in range(rng.randint(4, 9))]
         self.stat = [(mac(), devname(rng.choice([0, 2])), rng.gauss(-63, 6)) for _ in range(2)]   # devices left in the room

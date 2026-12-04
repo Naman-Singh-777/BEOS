@@ -4,7 +4,7 @@ window.Store = (function () {
   const defaults = () => ({
     theme: 'light', session: null, tab: 'overview',
     alerts: [], rooms: {}, savings: null, hvacOff: {}, cooldown: {}, liveWasteKwh: 0,
-    settings: { windowMin: 5, smooth: true, assumeHvac: true, minStreak: 2, mode: 'demo', url: '', pollSec: 10, rate: 0, hostelRooms: 464, minMin: 15 },
+    settings: { windowMin: 5, smooth: true, assumeHvac: true, minStreak: 2, mode: 'off', url: '', pollSec: 10, rate: 0, hostelRooms: 464, minMin: 15, blockSize: 8 },
     demoStartedAt: 0,
   });
   let st = defaults(), model = null;
@@ -80,6 +80,12 @@ window.Store = (function () {
 
   /* ---- savings: summary of the last Wi-Fi + electricity-bill analysis (set by the Savings tab) ---- */
   function setSavings(x) { st.savings = x; save(); emit('savings'); }
+  /** Alerts that come from the savings analysis replace the previous ones; the status of a group already seen is kept. */
+  function setSavingsAlerts(list) {
+    const old = new Map(st.alerts.filter(a => a.source === 'savings').map(a => [a.id, a]));
+    st.alerts = list.map(a => Object.assign(a, old.has(a.id) ? { status: old.get(a.id).status, createdAt: old.get(a.id).createdAt } : {})).concat(st.alerts.filter(a => a.source !== 'savings'));
+    save(); emit('alerts');
+  }
 
   load();
   window.addEventListener('storage', e => {
@@ -92,7 +98,7 @@ window.Store = (function () {
 
   return {
     get: () => st, set, sub: f => { subs.add(f); return () => subs.delete(f); }, emit,
-    raise, ack, resolve, q, updateRooms, setSavings, isActive, save,
+    raise, ack, resolve, q, updateRooms, setSavings, setSavingsAlerts, isActive, save,
     getModel: () => model,
     setModel(m, persist) { model = m; if (persist !== false) safe(() => (m ? localStorage.setItem(MODEL_KEY, JSON.stringify(m)) : localStorage.removeItem(MODEL_KEY))); emit('model'); },
     reset() { st = Object.assign(defaults(), { theme: st.theme, session: st.session }); safe(() => localStorage.removeItem(KEY)); save(); emit('alerts'); emit('rooms'); },

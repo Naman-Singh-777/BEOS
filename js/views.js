@@ -50,38 +50,38 @@ window.V = (function () {
   }
   const rs = () => Object.values(S.get().rooms);
   function hostels() {
-    const rooms = rs(), occ = rooms.filter(r => r.occupied).length;
-    return `<div class="hostels">${C.HOSTELS.map(h => { const on = !!h.active;
-      return `<div class="hst glass ${on ? 'on' : ''}"><span class="tag ${h.wing === 'Girls' ? 'amb' : 'occ'}">${h.wing}</span><div class="nm"><b>${esc(h.name)}</b><small>${h.alias ? esc(h.alias) : 'Hostel'}</small></div>
-        <div class="st">${on ? (rooms.length ? `${occ} / ${rooms.length}<small>rooms occupied</small>` : 'Hostel A<small>upload Wi-Fi data</small>') : '–<small>no Wi-Fi data</small>'}</div></div>`; }).join('')}</div>`;
+    const x = S.get().savings;
+    return `<div class="hostels">${C.HOSTELS.map(h => { const on = !!h.active, tag = `<span class="tag ${h.wing === 'Girls' ? 'amb' : 'occ'}">${h.wing}</span>`, nm = `<div class="nm"><b>${esc(h.name)}</b><small>${h.alias ? esc(h.alias) : 'Hostel'}</small></div>`;
+      if (!on) return `<div class="hst glass off">${tag}${nm}<div class="st">–<small>no Wi-Fi data yet</small></div></div>`;
+      return `<button class="hst glass on" data-act="open-savings" aria-label="Open the savings report for ${esc(h.name)}">${tag}${nm}<div class="st">${x ? `₹${num(x.rupees)}<small>${x.demo ? 'sample' : 'saved'}</small>` : 'Hostel A<small>open savings</small>'}</div></button>`; }).join('')}</div>`;
   }
   function savingsCard() {
     const x = S.get().savings;
     if (!x) return `<button class="svc glass" data-act="open-savings"><div class="wh"><span>${I('indian-rupee', 18)}Electricity savings</span><span class="tag emp">no data</span></div>
-      <div class="wl" style="margin-top:10px"><span>Upload Hostel A's Wi-Fi data and electricity bill to see the units and rupees wasted</span>${I('chevron-right', 16)}</div></button>`;
-    return `<button class="svc glass" data-act="open-savings"><div class="wh"><span>${I('indian-rupee', 18)}Electricity savings</span><span class="tag occ">${esc(x.hostel || 'hostel')}</span></div>
-      <div class="wn"><div><b class="g">₹${num(x.rupees)}</b><small>Could be saved</small></div><div><b class="r">${num(x.waste)}</b><small>Units wasted</small></div><div><b>${x.flaggedRooms}</b><small>Rooms flagged</small></div></div>
+      <div class="wl" style="margin-top:10px"><span>Open Hostel A to see the units and rupees wasted</span>${I('chevron-right', 16)}</div></button>`;
+    const u = x.gran === 'month' ? 'month' : 'day';
+    return `<button class="svc glass" data-act="open-savings"><div class="wh"><span>${I('indian-rupee', 18)}Electricity savings · ${esc(x.hostel)}</span><span class="tag ${x.demo ? 'emp' : 'occ'}">${x.demo ? 'sample' : 'your data'}</span></div>
+      <div class="wn"><div><b class="g">₹${num(x.rupeesPer)}</b><small>Saved per ${u}</small></div><div><b class="r">${num(x.wastePer)}</b><small>Units wasted per ${u}</small></div><div><b>${x.flaggedBlocks}</b><small>Room groups flagged</small></div></div>
       <div class="wl"><span>${x.from} to ${x.to} · ${(x.pct || 0).toFixed(1)}% of units billed</span>${I('chevron-right', 16)}</div></button>`;
   }
   function wifiCard() {
-    const rooms = rs(), live = window.Live.mode !== 'off', n = { occ: 0, emp: 0, waste: 0 };
-    rooms.forEach(r => { if (r.occupied) n.occ++; else { n.emp++; if (r.hvac) n.waste++; } });
-    return `<button class="wfc glass" data-act="open-wifi" style="margin-top:14px"><div class="wh"><span>${I('wifi', 18)}Hostel Wi-Fi Occupancy</span><span class="tag ${live ? 'occ' : 'emp'}">${live ? 'live' : 'idle'}</span></div>
-      <div class="wn"><div><b class="teal">${n.occ}</b><small>Occupied</small></div><div><b>${n.emp}</b><small>Empty</small></div><div><b class="red">${n.waste}</b><small>AC on, empty</small></div></div>
-      <div class="wl">${rooms.length ? `Scoring ${rooms.length} hostel rooms from access-point RSSI` : live ? 'Waiting for the first reading' : 'No feed connected'}${I('chevron-right', 16)}</div></button>`;
+    const x = S.get().savings;
+    return `<button class="wfc glass" data-act="open-wifi" style="margin-top:14px"><div class="wh"><span>${I('wifi', 18)}Hostel Wi-Fi Occupancy</span><span class="tag ${x && !x.demo ? 'occ' : 'emp'}">${x ? (x.demo ? 'sample' : 'your data') : 'no data'}</span></div>
+      <div class="wn"><div><b class="teal">${x ? num(x.occPct) + '%' : '–'}</b><small>Rooms occupied</small></div><div><b>${x ? x.emptyH.toFixed(1) : '–'}</b><small>Empty hours a day</small></div><div><b class="red">${x ? x.flaggedBlocks : '–'}</b><small>Groups flagged</small></div></div>
+      <div class="wl">${x ? `Occupancy scored for ${x.sampled} sampled rooms across 8 floors` : 'No Wi-Fi data yet'}${I('chevron-right', 16)}</div></button>`;
   }
 
   /* ---------- admin ---------- */
   function energyTile() {
-    const x = S.get().savings, f = v => (x ? num(v) : '–');
-    return `<div class="tile glass energy"><h3>Energy Overview <span style="font-weight:400;color:var(--muted);font-size:12px">units</span></h3><div class="cols">
-          <div class="c"><div class="n teal">${f(x && x.units)}</div><small>Billed</small></div>
-          <div class="c"><div class="n red">${f(x && x.waste)}</div><small>Wasted</small></div>
-          <div class="c"><div class="n amber">${x ? '₹' + num(x.rupees) : '–'}</div><small>Cost</small></div></div></div>`;
+    const x = S.get().savings, f = v => (x ? num(v) : '–'), u = x && x.gran === 'month' ? 'month' : 'day';
+    return `<div class="tile glass energy"><h3>Energy Overview <span style="font-weight:400;color:var(--muted);font-size:12px">units per ${u}</span></h3><div class="cols">
+          <div class="c"><div class="n teal">${f(x && x.usedPer)}</div><small>Used</small></div>
+          <div class="c"><div class="n red">${f(x && x.wastePer)}</div><small>Wasted</small></div>
+          <div class="c"><div class="n amber">${x ? '₹' + num(x.rupeesPer) : '–'}</div><small>Saved</small></div></div></div>`;
   }
   function overview() {
     return `<div class="row2">
-        <div class="tile glass"><div class="k">${I('house', 16)}<span>Total<br>Hostels</span></div><div class="big">${C.HOSTELS.length}</div></div>${energyTile()}</div>
+        <div class="tile glass"><div class="k">${I('house', 16)}<span>Total<br>Hostels</span></div><div class="big">${C.HOSTELS.length}</div><small style="color:var(--muted);font-size:11px">1 with data</small></div>${energyTile()}</div>
       ${savingsCard()}${wifiCard()}
       <h2 class="h2">Hostels</h2>${hostels()}`;
   }
@@ -98,18 +98,18 @@ window.V = (function () {
 
   function alerts() {
     const all = S.get().alerts, p = S.q.pending().length;
-    return `<div class="sec"><h2>HVAC Alerts (${all.length})</h2>${p ? `<span class="pill">${p} pending</span>` : ''}</div>
-      ${all.length ? all.map(a => alertCard(a, 'admin')).join('') : `<div class="empty glass">No alerts yet.</div>`}`;
+    return `<div class="sec"><h2>Alerts (${all.length})</h2>${p ? `<span class="pill">${p} pending</span>` : ''}</div>
+      ${all.length ? all.map(a => alertCard(a, 'admin')).join('') : `<div class="empty glass">No alerts yet. They appear when the savings report finds rooms using more electricity than occupancy explains.</div>`}`;
   }
 
   function reports() {
     const x = S.get().savings, co2 = x ? x.co2 : null;
-    return `<div class="two"><div class="kpi glass"><div class="k"><span style="color:var(--red)">${I('triangle-alert', 17)}</span>Avoidable Waste</div><div class="v" style="color:var(--red)">${x ? num(x.waste) : '–'}<small>units</small></div><div class="s">${x ? x.from + ' to ' + x.to : 'Add data in Savings'}</div></div>
-      <div class="kpi glass"><div class="k"><span style="color:var(--green)">${I('indian-rupee', 17)}</span>Could Be Saved</div><div class="v" style="color:var(--green)">${x ? '₹' + num(x.rupees) : '–'}</div><div class="s">${x ? 'at ₹' + x.rate.toFixed(2) + ' per unit' : 'Add data in Savings'}</div></div></div>
+    return `<div class="two"><div class="kpi glass"><div class="k"><span style="color:var(--red)">${I('triangle-alert', 17)}</span>Avoidable Waste</div><div class="v" style="color:var(--red)">${x ? num(x.waste) : '–'}<small>units</small></div><div class="s">${x ? x.from + ' to ' + x.to + (x.demo ? ' · sample' : '') : 'Open Savings'}</div></div>
+      <div class="kpi glass"><div class="k"><span style="color:var(--green)">${I('indian-rupee', 17)}</span>Could Be Saved</div><div class="v" style="color:var(--green)">${x ? '₹' + num(x.rupees) : '–'}</div><div class="s">${x ? 'about ₹' + num(x.rupeesPer) + ' per ' + (x.gran === 'month' ? 'month' : 'day') + ' at ₹' + x.rate.toFixed(2) + ' a unit' : 'Open Savings'}</div></div></div>
       ${x ? `<div class="co2 glass"><h3>Impact</h3>${meter('Units billed', num(x.units), 100)}${meter('Units wasted', num(x.waste), x.units ? 100 * x.waste / x.units * 3 : 0, 'red')}${meter('CO₂ avoidable (kg)', num(co2), x.units ? 100 * x.waste / x.units * 3 : 0, 'emerald')}</div>` : ''}
-      <button class="det" data-act="report">${I('download', 22)}<span><b>Download savings summary</b><small>${x ? 'Totals and the rooms wasting the most, as CSV' : 'Available once a Wi-Fi file and a bill are loaded'}</small></span><span class="radio"></span></button>
-      <button class="det" data-act="open-savings">${I('indian-rupee', 22)}<span><b>Savings report</b><small>Graphs, rooms flagged and rupees wasted for the selected hostel</small></span><span class="radio"></span></button>
-      <button class="det" data-act="open-wifi">${I('thermometer', 22)}<span><b>Hostel HVAC Waste Detection</b><small>Wi-Fi occupancy engine monitoring hostel rooms in real-time</small></span><span class="radio"></span></button>`;
+      <button class="det" data-act="report">${I('download', 22)}<span><b>Download savings summary</b><small>${x ? 'Totals and the rooms wasting the most, as CSV' : 'Available once Savings has results'}</small></span><span class="radio"></span></button>
+      <button class="det" data-act="open-savings">${I('indian-rupee', 22)}<span><b>Savings report</b><small>Graphs, floors and room groups, and the rupees wasted in Hostel A</small></span><span class="radio"></span></button>
+      <button class="det" data-act="open-wifi">${I('thermometer', 22)}<span><b>Wi-Fi occupancy</b><small>Floor-by-floor occupancy from the Wi-Fi data</small></span><span class="radio"></span></button>`;
   }
 
   /* ---------- guard ---------- */
@@ -131,7 +131,7 @@ window.V = (function () {
     return `<div class="stats3">
         <div class="stat glass green"><div class="k">${I('indian-rupee', 15)}<span>Could Be<br>Saved</span></div><div class="v" style="font-size:min(22px,4.7vw)">${x ? '₹' + num(x.rupees) : '–'}</div></div>
         <div class="stat glass red"><div class="k">${I('zap', 15)}<span>Units<br>Wasted</span></div><div class="v">${x ? num(x.waste) : '–'}</div></div>
-        <div class="stat glass amber"><div class="k">${I('door-open', 15)}<span>Rooms<br>Flagged</span></div><div class="v">${x ? x.flaggedRooms : '–'}</div></div></div>
+        <div class="stat glass amber"><div class="k">${I('door-open', 15)}<span>Groups<br>Flagged</span></div><div class="v">${x ? x.flaggedBlocks : '–'}</div></div></div>
       <h2 class="h2 sm">Hostels</h2>${hostels()}`;
   }
 

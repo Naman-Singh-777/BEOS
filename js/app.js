@@ -99,14 +99,9 @@ window.App = (function () {
 
   /* ---------- reports ---------- */
   function downloadReport() {
-    const x = S.get().savings; if (!x) { toast('Load a Wi-Fi file and a bill in the Savings tab first'); return; }
-    const L = [['Twinergy hostel savings summary'], ['Generated', new Date().toISOString()], ['Hostel', x.hostel], ['Period', x.from + ' to ' + x.to], [],
-      ['Units billed on the mapped days', x.units.toFixed(1)], ['Units wasted', x.waste.toFixed(1)], ['  whole days empty with AC on', x.full.toFixed(1)], ['  idle hours on used days', x.idle.toFixed(1)],
-      ['Share of units billed (%)', x.pct.toFixed(2)], ['Price per unit (INR)', x.rate], ['Rupees that could be saved', Math.round(x.rupees)], ['Rooms flagged', x.flaggedRooms], ['CO2 avoidable (kg)', Math.round(x.co2)], [],
-      ['Room', 'Units wasted', 'Rupees']].concat(x.top.map(t => [t.room, t.units.toFixed(1), Math.round(t.rupees)]));
-    L.push([], ['Alert room', 'Floor', 'Status', 'Raised', 'Guard']); S.get().alerts.forEach(a => L.push([a.room, a.floor, a.status, new Date(a.createdAt).toISOString(), a.guard]));
-    const csv = L.map(row => row.map(c => '"' + String(c).replace(/"/g, '""') + '"').join(',')).join('\n');
-    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = 'hostel_savings_summary.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    const csv = window.Energy.summaryCsv(); if (!csv) { toast('Open the Savings tab first'); return; }
+    const al = S.get().alerts.map(a => [a.room, a.floor, a.status, new Date(a.createdAt).toISOString(), a.guard].map(c => '"' + String(c).replace(/"/g, '""') + '"').join(','));
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv + '\n\n"Alert","Floor","Status","Raised","Guard"\n' + al.join('\n')], { type: 'text/csv' })); a.download = 'hostelA_savings_summary.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
     toast('Savings summary downloaded');
   }
 
@@ -135,7 +130,7 @@ window.App = (function () {
     else if (act === 'settings') settingsSheet();
     else if (act === 'install') { if (installEv) { installEv.prompt(); installEv = null; closeSheet(); } }
     else if (act === 'to-sim') { closeSheet(); window.Wifi.open('live'); setTab('wifi'); }
-    else if (act === 'reset') { S.reset(); seen = new Set(); window.Live.start('demo'); last.body = ''; last.hdr = ''; last.tabs = ''; render(); closeSheet(); toast('Demo data reset'); }
+    else if (act === 'reset') { S.reset(); seen = new Set(); window.Live.start('off'); last.body = ''; last.hdr = ''; last.tabs = ''; render(); closeSheet(); toast('Demo data reset'); }
   });
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') closeSheet();
@@ -156,7 +151,8 @@ window.App = (function () {
   const s = S.get().settings;
   if (s.mode === 'off') window.Live.start('off');
   else if ((s.mode === 'http' || s.mode === 'ws') && s.url) window.Live.start(s.mode, { url: s.url, pollSec: s.pollSec });
-  else window.Live.start('demo');
+  else window.Live.start('off');
+  window.Energy.ensureDemo();
   if (!S.getModel()) fetch('models/model.json', { cache: 'no-cache' }).then(r => (r.ok ? r.json() : null)).then(m => { if (m && m.type === 'gbt') S.setModel(m, false); }).catch(() => {});
 
   return { toast, render };

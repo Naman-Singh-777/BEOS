@@ -3,7 +3,7 @@
 window.Energy = (function () {
   const S = window.Store, C = window.CFG, I = window.icon, V = window.V;
   const esc = V.esc;
-  const st = { wifi: null, wifiName: '', bill: null, billName: '', pick: {}, res: null, busy: '', err: '', paste: '', pasteOpen: false };
+  const st = { wifi: null, wifiName: '', bill: null, billName: '', pick: {}, res: null, busy: '', err: '', paste: '', pasteOpen: false, day: '' };
   let root = null, scroller = null;
 
   /* ---------- value parsing ---------- */
@@ -21,6 +21,7 @@ window.Energy = (function () {
     if ((m = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})/))) return iso(m[3].length === 2 ? 2000 + +m[3] : +m[3], +m[2], +m[1]);   // day first, as bills are issued in India
     if ((m = s.match(/^(\d{1,2})(?:st|nd|rd|th)?[-\s/.,]+([A-Za-z]{3,9})\.?[-\s/.,]+(\d{2,4})/)) && MON.indexOf(m[2].slice(0, 3).toLowerCase()) >= 0) return iso(m[3].length === 2 ? 2000 + +m[3] : +m[3], MON.indexOf(m[2].slice(0, 3).toLowerCase()) + 1, +m[1]);
     if ((m = s.match(/^([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})/)) && MON.indexOf(m[1].slice(0, 3).toLowerCase()) >= 0) return iso(+m[3], MON.indexOf(m[1].slice(0, 3).toLowerCase()) + 1, +m[2]);
+    if ((m = s.match(/^([A-Za-z]{3,9})\.?[-\s/,]+(\d{4})$/)) && MON.indexOf(m[1].slice(0, 3).toLowerCase()) >= 0) return iso(+m[2], MON.indexOf(m[1].slice(0, 3).toLowerCase()) + 1, 1);   // "May 2026"
     const t = Date.parse(s);
     if (!isNaN(t)) { const d = new Date(t); return iso(d.getFullYear(), d.getMonth() + 1, d.getDate()); }
     return null;
@@ -93,7 +94,17 @@ window.Energy = (function () {
     if (!days.length) throw new Error('Could not turn the bill into daily units.');
     let rate = null;
     if (cols.amount) { const u = rows.reduce((s, r) => s + (toNum(r[cols.units]) || 0), 0), a = rows.reduce((s, r) => s + (toNum(r[cols.amount]) || 0), 0); if (u > 0 && a > 0 && type !== 'cumulative') rate = a / u; }
-    return { daily, days, cols, type, notes, rate, total: days.reduce((s, d) => s + daily[d], 0) };
+    // monthly bills (billing periods or readings about a month apart) are reported per month, daily ones per day
+    let gaps = [];
+    if (type === 'period') gaps = rows.map(r => { const a = toISO(r[cols.from], true), b = toISO(r[cols.to], true); return a && b && b >= a ? diffDays(a, b) + 1 : null; }).filter(Boolean);
+    else { const ds = [...new Set(rows.map(r => toISO(r[cols.date], true)).filter(Boolean))].sort(); gaps = ds.slice(1).map((d, i) => diffDays(ds[i], d)); }
+    gaps.sort((a, b) => a - b); const gran = gaps.length && gaps[Math.floor(gaps.length / 2)] >= 25 ? 'month' : 'day';
+    if (gran === 'month' && type === 'daily') {                              // one value per month: spread it over that month's days
+      Object.keys(daily).forEach(k => delete daily[k]);
+      rows.forEach(r => { const d = toISO(r[cols.date], true), u = toNum(r[cols.units]); if (!d || u == null) return; const y = +d.slice(0, 4), mo = +d.slice(5, 7), n = new Date(Date.UTC(y, mo, 0)).getUTCDate(); for (let i = 1; i <= n; i++) add(`${y}-${pad(mo)}-${pad(i)}`, u / n); });
+      notes.push('Each monthly value is spread evenly over the days of its month.'); days.length = 0; Object.keys(daily).sort().forEach(k => days.push(k));
+    }
+    return { daily, days, cols, type, notes, rate, gran, total: days.reduce((s, d) => s + daily[d], 0) };
   }
 
   /* ---------- text and PDF bills ---------- */
@@ -132,121 +143,160 @@ window.Energy = (function () {
   }
 
   /* ---------- analysis ---------- */
+  const PERIODS = ['Morning', 'Afternoon', 'Evening', 'Night'], PHRS = ['5 am – 11 am', '11 am – 5 pm', '5 pm – 11 pm', '11 pm – 5 am'];
   const dayOf = ts => new Date(ts * 1000).toISOString().slice(0, 10);
-  /** Maps the hostel's daily bill onto the sampled rooms and scales the result up to every room.
-   *  share  = units billed / rooms in hostel (unitary method); baseline = highest share, i.e. what a room used all day can draw.
-   *  A room-day with enough data, never occupied and AC on all day is flagged and charged what an AC-on room drew that day. */
+  const perOf = ts => { const d = new Date(ts * 1000); return Math.floor(((d.getUTCHours() + d.getUTCMinutes() / 60 + 19) % 24) / 6); };   // day parts start at 5 am
+  const roomInfo = id => { const m = String(id).match(/(\d)(\d{2})$/); return m ? { floor: +m[1], idx: +m[2] } : { floor: 0, idx: 0 }; };
+  const rng = (f, a, b) => `${f * 100 + a}–${f * 100 + b}`;
+  const monLabel = k => ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][+k.slice(5, 7) - 1] + ' ' + k.slice(0, 4);
+  /** Maps the hostel's bill onto blocks of electrically connected rooms (8 per block, 58 rooms a floor => 7 blocks of 8 and one of 2).
+   *  Only the sampled rooms have Wi-Fi data, so a block uses its own sampled rooms when it has any and the floor's sampled rooms otherwise.
+   *  Per day: share = units billed / rooms; baseline B = highest share, the most a room used all day can draw (never above the rated max).
+   *  People present for a fraction o of the day can explain about B x o units per room; whatever the share is above that is the estimated waste. */
   function analyze(res, bill, o) {
-    const wm = res.summary.windowMin, wins = res.wins, occOf = w => (w.pred === 'OCCUPIED');
-    const byDay = new Map();                                                 // day -> room -> {n, occ, idle, on}
-    wins.forEach(w => {
-      const d = dayOf(w.start); let rm = byDay.get(d); if (!rm) byDay.set(d, rm = new Map());
-      let x = rm.get(w.room); if (!x) rm.set(w.room, x = { n: 0, occ: 0, idle: 0, on: 0 });
-      x.n++; if (w.hvac) x.on++; if (occOf(w)) x.occ++; else if (w.hvac) x.idle++;
+    const wm = res.summary.windowMin, per = o.perFloor || 58, bs = o.blockSize || 8, nFl = o.floors || 8, N = o.N > 0 ? o.N : per * nFl;
+    const pc = new Map();                                                  // day -> room -> [[occ, n] x 4 periods]
+    res.wins.forEach(w => {
+      const d = dayOf(w.start); let m = pc.get(d); if (!m) pc.set(d, m = new Map());
+      let a = m.get(w.room); if (!a) m.set(w.room, a = [[0, 0], [0, 0], [0, 0], [0, 0]]);
+      const c = a[perOf(w.start)]; c[1]++; if (w.pred === 'OCCUPIED') c[0]++;
     });
-    const rooms = [...new Set(wins.map(w => w.room))].sort(), n = rooms.length;
-    const N = o.N > 0 ? o.N : n, f = N / n, minWin = Math.max(1, Math.ceil(o.minMin / wm));
-    const rm = new Map(rooms.map(r => [r, { room: r, floor: window.locateRoom(r).floor, flaggedDays: 0, fullUnits: 0, idleUnits: 0, daysSeen: 0, cells: {} }]));
-    const days = [], wifiDays = [...byDay.keys()].sort();
-    let alwaysOcc = 0, occSum = 0, nSum = 0, acSum = 0, acRoomDays = 0;
-    wifiDays.forEach(d => {
-      const U = bill.daily[d]; if (U == null) return;
-      const share = U / N, obs = byDay.get(d);
-      let on = 0, cnt = 0; obs.forEach(x => { if (x.n >= minWin) { on += x.on / x.n; cnt++; } });
-      const wbar = cnt ? on / cnt : 1, perAc = Math.min(o.ratedMax || Infinity, share / Math.max(wbar, 0.05));   // units one AC-on room drew that day
-      let flagged = 0, fullU = 0, idleU = 0, so = 0, sn = 0;
-      obs.forEach((x, room) => {
-        const r = rm.get(room); r.daysSeen++; so += x.occ; sn += x.n;
-        if (x.n < minWin) { r.cells[d] = 0; return; }
-        if (x.occ === 0 && x.idle === x.n) { flagged++; fullU += perAc; r.flaggedDays++; r.fullUnits += perAc; r.cells[d] = 3; }
-        else { const u = perAc * x.idle / x.n; idleU += u; r.idleUnits += u; r.cells[d] = x.occ ? 1 : 2; if (x.occ === x.n) alwaysOcc++; }
-        acSum += x.on / x.n; acRoomDays++;
-      });
-      occSum += so; nSum += sn;
-      days.push({ date: d, units: U, share, perAc, rooms: obs.size, flagged: flagged * f, full: fullU * f, idle: idleU * f, waste: (fullU + idleU) * f, occFrac: sn ? so / sn : 0 });
-    });
+    const rooms = [...new Set(res.wins.map(w => w.room))].sort((a, b) => (roomInfo(a).floor - roomInfo(b).floor) || (roomInfo(a).idx - roomInfo(b).idx) || (a < b ? -1 : 1));
+    const nBlk = Math.ceil(per / bs), blkSize = b => Math.min(bs, per - (b - 1) * bs), blkOf = idx => Math.min(nBlk, Math.max(1, Math.ceil(idx / bs)));
+    // entries: a sampled block on its own, or all the unsampled blocks of a floor together
+    const entries = [];
+    for (let f = 1; f <= nFl; f++) {
+      const fr = rooms.filter(r => roomInfo(r).floor === f); if (!fr.length) continue;
+      const own = new Set(fr.map(r => blkOf(roomInfo(r).idx)));
+      const plain = []; for (let b = 1; b <= nBlk; b++) if (!own.has(b)) plain.push(b);
+      const mk = (blocks, src, isOwn) => ({ id: `F${f}-${blocks[0]}${blocks.length > 1 ? 'x' + blocks.length : ''}`, floor: f, blocks, src, own: isOwn, nBlocks: blocks.length, nRooms: blocks.reduce((s, b) => s + blkSize(b), 0), o: {}, w: {}, e: {} });
+      if (plain.length) entries.push(mk(plain, fr, false));
+      [...own].sort((a, b) => a - b).forEach(b => entries.push(mk([b], fr.filter(r => blkOf(roomInfo(r).idx) === b), true)));
+    }
+    entries.forEach(e => { const b0 = e.blocks[0], b1 = e.blocks[e.blocks.length - 1], consecutive = e.blocks.length === 1 || b1 - b0 === e.blocks.length - 1;
+      const a = (b0 - 1) * bs + 1, z = Math.min(per, b1 * bs); e.rooms = consecutive ? rng(e.floor, a, z) : `${e.floor}01–${e.floor}${String(per).padStart(2, '0')}, except sampled blocks`; e.first = e.floor * 100 + a;
+      e.label = e.own ? `Floor ${e.floor} · rooms ${e.rooms}` : `Floor ${e.floor} · rooms ${e.rooms} (${e.nBlocks} group${e.nBlocks > 1 ? 's' : ''})`; });
+    const minWin = Math.max(1, Math.ceil(o.minMin / wm)), wifiDays = [...pc.keys()].sort();
+    const days = wifiDays.filter(d => bill.daily[d] != null);
     if (!days.length) {
       const a = wifiDays.length ? `${wifiDays[0]} to ${wifiDays[wifiDays.length - 1]}` : 'none', b = bill.days[0] + ' to ' + bill.days[bill.days.length - 1];
       throw new Error(`The Wi-Fi data (${a}) and the bill (${b}) share no dates, so there is nothing to map.`);
     }
-    const sum = (a, k) => a.reduce((s, x) => s + x[k], 0), rate = o.rate;
-    const full = sum(days, 'full'), idle = sum(days, 'idle'), billU = sum(days, 'units');
-    const top = days.reduce((a, d) => (d.share > a.share ? d : a), days[0]), baseline = top.share;
-    const fd = days.filter(d => d.flagged > 0), flagAvg = fd.length ? fd.reduce((s, d) => s + d.perAc, 0) / fd.length : 0;
-    let reg = null;                                                          // daily units against occupancy
-    if (days.length >= 5) {
-      const k = days.length, mx = sum(days, 'occFrac') / k, my = billU / k;
-      let sxx = 0, sxy = 0, syy = 0; days.forEach(d => { sxx += (d.occFrac - mx) ** 2; sxy += (d.occFrac - mx) * (d.units - my); syy += (d.units - my) ** 2; });
-      if (sxx > 1e-9) { const b = sxy / sxx, a = my - b * mx; reg = { a, b, r2: syy ? (sxy * sxy) / (sxx * syy) : 0, pts: days.map(d => [d.occFrac, d.units]) }; }
-    }
-    const roomList = [...rm.values()].map(r => Object.assign(r, { units: r.fullUnits + r.idleUnits, rupees: (r.fullUnits + r.idleUnits) * rate })).sort((a, b) => b.units - a.units);
-    const floors = {}; roomList.forEach(r => { floors[r.floor] = (floors[r.floor] || 0) + r.units * f; });
+    const rated = o.ratedMax || Infinity, B = Math.min(rated, Math.max(...days.map(d => bill.daily[d] / N)));
+    const dayRows = [], occTotals = { s: 0, n: 0 };
+    days.forEach(d => {
+      const U = bill.daily[d], share = U / N, m = pc.get(d); let waste = 0, os = 0, on = 0;
+      entries.forEach(e => {
+        const fr = [0, 0, 0, 0].map((_, p) => { let a = 0, n = 0; e.src.forEach(r => { const c = m.get(r); if (c) { a += c[p][0]; n += c[p][1]; } }); return [a, n]; });
+        const have = fr.filter(x => x[1]), tot = have.reduce((s, x) => s + x[1], 0);
+        if (!tot || tot < minWin) return;
+        const occ = have.reduce((s, x) => s + x[0] / x[1], 0) / have.length, ex = Math.max(0, share - B * occ), w = e.nRooms * ex;
+        e.o[d] = +occ.toFixed(3); e.w[d] = +w.toFixed(2); e.e[d] = +(ex / B).toFixed(3); waste += w; os += occ * e.nRooms; on += e.nRooms;
+      });
+      dayRows.push({ date: d, units: U, share, waste, occ: on ? os / on : 0 }); occTotals.s += os; occTotals.n += on;
+    });
+    const gran = bill.gran === 'month' ? 'month' : 'day', rate = o.rate, nDays = days.length;
+    const key = d => (gran === 'month' ? d.slice(0, 7) : d), bmap = new Map();
+    dayRows.forEach(d => { let b = bmap.get(key(d.date)); if (!b) bmap.set(key(d.date), b = { key: key(d.date), label: gran === 'month' ? monLabel(key(d.date)) : d.date, units: 0, waste: 0, occ: 0, days: 0 }); b.units += d.units; b.waste += d.waste; b.occ += d.occ; b.days++; });
+    const buckets = [...bmap.values()].map(b => Object.assign(b, { occ: b.occ / b.days, rupees: b.waste * rate }));
+    const sum = (a, k) => a.reduce((s, x) => s + x[k], 0), nB = buckets.length, avgDays = nDays / nB;
+    const billU = sum(dayRows, 'units'), waste = sum(dayRows, 'waste');
+    const top = dayRows.reduce((a, d) => (d.share > a.share ? d : a), dayRows[0]), worst = dayRows.reduce((a, d) => (d.waste > a.waste ? d : a), dayRows[0]);
+    entries.forEach(e => { const ds = Object.keys(e.w); e.days = ds.length; e.waste = sum(ds.map(d => ({ v: e.w[d] })), 'v'); e.rupees = e.waste * rate; e.meanOcc = ds.length ? sum(ds.map(d => ({ v: e.o[d] })), 'v') / ds.length : 0; e.emptyH = 24 * (1 - e.meanOcc);
+      e.flagDays = ds.filter(d => e.e[d] >= 0.15).length; e.flag = ds.length > 0 && e.flagDays / ds.length >= 0.10; });
+    const floors = []; for (let f = 1; f <= nFl; f++) { const es = entries.filter(e => e.floor === f); if (!es.length) { floors.push({ floor: f, none: true, waste: 0, rupees: 0, occ: 0 }); continue; }
+      const w = sum(es, 'waste'), r = sum(es, 'nRooms'); floors.push({ floor: f, waste: w, rupees: w * rate, occ: es.reduce((s, e) => s + e.meanOcc * e.nRooms, 0) / r, used: billU * r / N, flagged: es.filter(e => e.flag).reduce((s, e) => s + e.nBlocks, 0) }); }
+    const roomRows = rooms.map(r => { const i = roomInfo(r), p = {}; days.forEach(d => { const c = pc.get(d).get(r); if (c && c.reduce((s, x) => s + x[1], 0) >= minWin) p[d] = c.map(x => (x[1] ? Math.round(100 * x[0] / x[1]) : -1)); }); return { room: r, floor: i.floor, block: blkOf(i.idx), p }; });
+    const ordered = dayRows.slice().sort((a, b) => a.occ - b.occ), q = Math.max(1, Math.floor(ordered.length / 4)), avg = (a, k) => sum(a, k) / a.length;
     return {
-      hostel: C.HOSTEL_A.name, wm, N, rooms: n, f, rate, baseline, topDay: top.date, flagAvg, ratedMax: o.ratedMax, alwaysOcc, reg, days, roomList, floors,
-      cols: { from: days[0].date, to: days[days.length - 1].date },
-      t: { billAll: bill.total, billU, full, idle, waste: full + idle, rupees: (full + idle) * rate, fullRupees: full * rate, pct: billU ? 100 * (full + idle) / billU : 0,
-        flaggedRoomDays: sum(days, 'flagged'), flaggedRooms: roomList.filter(r => r.flaggedDays).length, co2: (full + idle) * C.CO2_KG, nDays: days.length, wifiDays: wifiDays.length, billDays: bill.days.length,
-        occPct: nSum ? 100 * occSum / nSum : 0, acPct: acRoomDays ? 100 * acSum / acRoomDays : 0 },
+      v: 2, hostel: C.HOSTEL_A.name, gran, wm, N, perFloor: per, floorsN: nFl, blockSize: bs, blocksPerFloor: nBlk, totalBlocks: nBlk * nFl, sampled: rooms.length, rate,
+      baseline: B * avgDays, baselineDay: B, topDay: top.date, rated: (o.ratedMax || 0) * avgDays, ratedDay: o.ratedMax || 0, avgDays, worstDay: worst.date,
+      cols: { from: days[0], to: days[nDays - 1] }, days: dayRows, buckets, entries, floors, rooms: roomRows,
+      link: { quiet: { occ: avg(ordered.slice(0, q), 'occ'), units: avg(ordered.slice(0, q), 'units') }, busy: { occ: avg(ordered.slice(-q), 'occ'), units: avg(ordered.slice(-q), 'units') } },
+      t: { billU, waste, rupees: waste * rate, pct: billU ? 100 * waste / billU : 0, nDays, nBuckets: nB, billDays: bill.days.length, wifiDays: wifiDays.length, usedPer: billU / nB, wastePer: waste / nB, rupeesPer: waste * rate / nB,
+        co2: waste * C.CO2_KG, occPct: occTotals.n ? 100 * occTotals.s / occTotals.n : 0, emptyH: occTotals.n ? 24 * (1 - occTotals.s / occTotals.n) : 0, flaggedBlocks: entries.filter(e => e.flag).reduce((s, e) => s + e.nBlocks, 0), peakUnits: top.units },
     };
   }
 
   /* ---------- charts (inline SVG, colours come from the app theme) ---------- */
   const nf = (n, d) => Number(n).toLocaleString('en-US', { maximumFractionDigits: d == null ? 0 : d });
   const short = n => (Math.abs(n) >= 1e5 ? nf(n / 1e5, 1) + 'L' : Math.abs(n) >= 1e3 ? nf(n / 1e3, 1) + 'k' : nf(n, n < 10 ? 1 : 0));
-  const md = d => d.slice(8, 10) + '/' + d.slice(5, 7);
+  const md = d => d.slice(8, 10) + '/' + d.slice(5, 7), unit = r => (r.gran === 'month' ? 'month' : 'day'), Unit = r => (r.gran === 'month' ? 'Month' : 'Day');
   function niceMax(v) { if (v <= 0) return 1; const p = 10 ** Math.floor(Math.log10(v)), f = v / p; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p; }
   const axisY = (W, H, pl, pt, pb, max, fmt) => [0, 1, 2, 3, 4].map(i => { const y = pt + (H - pt - pb) * (1 - i / 4); return `<line x1="${pl}" x2="${W - 6}" y1="${y}" y2="${y}" class="gl"/><text x="${pl - 6}" y="${y + 3.5}" text-anchor="end" class="tx">${fmt(max * i / 4)}</text>`; }).join('');
-
   const CW = () => Math.max(300, Math.min(640, ((root && root.clientWidth) || 676) - 36));
-  function dailyChart(r, bill) {
-    const W = CW(), H = 230, pl = 44, pt = 12, pb = 26, all = bill.days.filter(d => d >= r.cols.from && d <= r.cols.to);
-    const by = Object.fromEntries(r.days.map(d => [d.date, d])), max = niceMax(Math.max(...all.map(d => bill.daily[d]))), bw = (W - pl - 6) / all.length;
-    const bars = all.map((d, i) => {
-      const u = bill.daily[d], x = pl + i * bw, h = (H - pt - pb) * u / max, y = H - pb - h, a = by[d], w = a ? (H - pt - pb) * a.waste / max : 0;
-      return `<rect x="${x + bw * .12}" y="${y}" width="${Math.max(1, bw * .76)}" height="${h}" rx="1.5" class="${a ? 'b1' : 'b0'}"><title>${d}: ${nf(u, 1)} units${a ? `, ${nf(a.waste, 1)} wasted` : ' (no Wi-Fi data)'}</title></rect>${w > 0.5 ? `<rect x="${x + bw * .12}" y="${H - pb - w}" width="${Math.max(1, bw * .76)}" height="${w}" rx="1.5" class="b2"/>` : ''}`;
+  const blab = (r, b) => (r.gran === 'month' ? b.label.slice(0, 3) : md(b.key));
+  /** bars per day (or month); with `two` the wasted part is drawn on top of the used part */
+  function bars(r, two) {
+    const W = CW(), H = 230, pl = 46, pt = 12, pb = 26, bk = r.buckets, max = niceMax(Math.max(...bk.map(b => (two ? b.units : b.rupees)))), bw = (W - pl - 6) / bk.length;
+    const body = bk.map((b, i) => {
+      const x = pl + i * bw, v = two ? b.units : b.rupees, h = (H - pt - pb) * v / max, w = two ? (H - pt - pb) * b.waste / max : 0, bx = x + bw * .12, ww = Math.max(1, bw * .76);
+      const tip = `${r.gran === 'month' ? b.label : b.key}: ${nf(b.units)} units used, about ${nf(b.waste)} wasted (₹${nf(b.rupees)})`;
+      return two ? `<rect x="${bx}" y="${H - pb - h}" width="${ww}" height="${h}" rx="1.5" class="b1"><title>${tip}</title></rect>${w > .5 ? `<rect x="${bx}" y="${H - pb - w}" width="${ww}" height="${w}" rx="1.5" class="b2"><title>${tip}</title></rect>` : ''}`
+        : `<rect x="${bx}" y="${H - pb - h}" width="${ww}" height="${Math.max(0, h)}" rx="1.5" class="b3"><title>${tip}</title></rect>`;
     }).join('');
-    const step = Math.ceil(all.length / Math.max(3, Math.floor(W / 70))), lab = all.map((d, i) => (i % step === 0 ? `<text x="${pl + i * bw + bw / 2}" y="${H - 8}" text-anchor="middle" class="tx">${md(d)}</text>` : '')).join('');
-    return `<svg viewBox="0 0 ${W} ${H}" class="chart-svg" role="img" aria-label="Units billed per day with the wasted part">${axisY(W, H, pl, pt, pb, max, short)}${bars}${lab}</svg>
-      <div class="lgd"><span><i class="b1"></i>Units billed</span><span><i class="b2"></i>Wasted (empty room, AC on)</span><span><i class="b0"></i>Day without Wi-Fi data</span></div>`;
+    const step = Math.ceil(bk.length / Math.max(3, Math.floor(W / 70))), lab = bk.map((b, i) => (i % step === 0 ? `<text x="${pl + i * bw + bw / 2}" y="${H - 8}" text-anchor="middle" class="tx">${blab(r, b)}</text>` : '')).join('');
+    return `<svg viewBox="0 0 ${W} ${H}" class="chart-svg" role="img" aria-label="${two ? 'Units used and wasted' : 'Rupees saved'} per ${unit(r)}">${axisY(W, H, pl, pt, pb, max, two ? short : v => '₹' + short(v))}${body}${lab}</svg>`;
   }
-  function cumChart(r) {
-    const W = CW(), H = 200, pl = 44, pt = 12, pb = 26; let c = 0; const pts = r.days.map(d => (c += d.waste * r.rate)), max = niceMax(c || 1), n = r.days.length;
-    const X = i => pl + (n < 2 ? 0 : (W - pl - 10) * i / (n - 1)), Y = v => H - pb - (H - pt - pb) * v / max;
-    const line = pts.map((v, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join('');
-    const step = Math.ceil(n / Math.max(3, Math.floor(W / 70))), lab = r.days.map((d, i) => (i % step === 0 ? `<text x="${X(i)}" y="${H - 8}" text-anchor="middle" class="tx">${md(d.date)}</text>` : '')).join('');
-    return `<svg viewBox="0 0 ${W} ${H}" class="chart-svg" role="img" aria-label="Cumulative rupees wasted">${axisY(W, H, pl, pt, pb, max, v => '₹' + short(v))}<path d="${line}L${X(n - 1)},${Y(0)}L${X(0)},${Y(0)}Z" class="ar"/><path d="${line}" class="ln"/>${lab}</svg>`;
+  function hbars(items, fmt, mx, wide) {
+    const max = mx || Math.max(...items.map(i => i.v), 1e-9);
+    return `<div class="hb${wide ? ' wide' : ''}">${items.map(i => `<div class="hr"><span class="hl" title="${esc(i.l)}">${esc(i.l)}</span><div class="ht ${i.c || ''}"><i style="width:${i.v > 0 ? Math.max(1.5, 100 * i.v / max) : 0}%"></i></div><b>${fmt(i.v, i)}</b></div>`).join('')}</div>`;
   }
-  function hbars(items, fmt) {
-    const max = Math.max(...items.map(i => i.v), 1e-9);
-    return `<div class="hb">${items.map(i => `<div class="hr"><span class="hl">${esc(i.l)}</span><div class="ht"><i style="width:${Math.max(1.5, 100 * i.v / max)}%"></i></div><b>${fmt(i.v)}</b></div>`).join('')}</div>`;
-  }
-  function heat(r) {
-    const rooms = r.roomList.slice(0, 40), days = r.days.map(d => d.date), cw = Math.min(14, Math.max(4, 560 / days.length)), ch = 11, pl = 54, W = pl + days.length * cw + 4, H = rooms.length * ch + 22;
-    const cells = rooms.map((rm, y) => days.map((d, x) => { const c = rm.cells[d]; return c == null ? '' : `<rect x="${pl + x * cw}" y="${y * ch + 14}" width="${cw - 1}" height="${ch - 1}" rx="2" class="hc${c}"><title>${rm.room} · ${d}: ${['not enough data', 'occupied', 'empty, AC off', 'EMPTY ALL DAY, AC ON'][c]}</title></rect>`; }).join('')).join('');
-    const names = rooms.map((rm, y) => `<text x="${pl - 5}" y="${y * ch + 22.5}" text-anchor="end" class="tx sm">${esc(rm.room)}</text>`).join('');
+  const oBin = v => (v < 0 ? 'hc0' : v >= .85 ? 'o4' : v >= .6 ? 'o3' : v >= .35 ? 'o2' : v >= .1 ? 'o1' : 'o0');
+  const eBin = v => (v == null ? 'hc0' : v < .05 ? 'e0' : v < .15 ? 'e1' : v < .3 ? 'e2' : v < .5 ? 'e3' : 'e4');
+  /** rows in sequence, grouped under floor headings; cell(row, date) gives the colour class and tooltip */
+  function heat(rows, days, cell) {
+    const cw = Math.min(14, Math.max(4, 560 / days.length)), ch = 12, pl = 62, gh = 16, W = pl + days.length * cw + 4;
+    let y = 14, last = null, out = '', names = '';
+    rows.forEach(rw => {
+      if (rw.floor !== last) { last = rw.floor; y += gh - 4; names += `<text x="0" y="${y - 1}" class="tx sm fl">Floor ${rw.floor}</text>`; y += 3; }
+      names += `<text x="${pl - 5}" y="${y + 9}" text-anchor="end" class="tx sm">${esc(rw.label)}</text>`;
+      days.forEach((d, x) => { const c = cell(rw, d); out += `<rect x="${pl + x * cw}" y="${y}" width="${cw - 1}" height="${ch - 1}" rx="2" class="${c[0]}"><title>${esc(rw.label)} · ${d}: ${c[1]}</title></rect>`; });
+      y += ch;
+    });
     const step = Math.ceil(days.length / 8), lab = days.map((d, x) => (x % step === 0 ? `<text x="${pl + x * cw}" y="9" class="tx sm">${md(d)}</text>` : '')).join('');
-    return `<div class="hscroll"><svg viewBox="0 0 ${W} ${H}" style="width:${W}px;max-width:none" class="chart-svg" role="img" aria-label="Room by day occupancy map">${lab}${names}${cells}</svg></div>
-      <div class="lgd"><span><i class="hc1"></i>Occupied</span><span><i class="hc2"></i>Empty, AC off</span><span><i class="hc3"></i>Empty all day, AC on</span><span><i class="hc0"></i>Not enough data</span></div>${r.roomList.length > 40 ? `<p class="note">Showing the 40 rooms with the most waste of ${r.roomList.length}.</p>` : ''}`;
+    return `<div class="hscroll"><svg viewBox="0 0 ${W} ${y + 4}" style="width:${W}px;max-width:none" class="chart-svg" role="img" aria-label="Map by day">${lab}${names}${out}</svg></div>`;
+  }
+  function roomMap(r) {
+    const days = r.days.map(d => d.date), rows = r.rooms.map(x => Object.assign({ label: x.room }, x));
+    const f = (rw, d) => { const p = rw.p[d]; if (!p) return ['hc0', 'not enough Wi-Fi data']; const v = p.filter(a => a >= 0), o = v.reduce((s, a) => s + a, 0) / v.length / 100; return [oBin(o), `occupied about ${nf(100 * o)}% of the day, empty about ${nf(24 * (1 - o), 1)} h`]; };
+    return heat(rows, days, f) + `<div class="lgd"><span><i class="o4"></i>Occupied almost all day</span><span><i class="o3"></i>Mostly occupied</span><span><i class="o2"></i>About half</span><span><i class="o1"></i>Mostly empty</span><span><i class="o0"></i>Empty</span><span><i class="hc0"></i>No data</span></div>`;
+  }
+  function blockMap(r) {
+    const days = r.days.map(d => d.date), rows = r.entries.slice().sort((a, b) => a.floor - b.floor || a.first - b.first).map(e => Object.assign({ label: `${e.rooms.length > 9 ? e.first + '+' : e.rooms}${e.own ? '' : '*'}` }, e));
+    const f = (rw, d) => rw.e[d] == null ? ['hc0', 'no data'] : [eBin(rw.e[d]), `${nf(100 * rw.o[d])}% occupied, about ${nf(rw.w[d], 1)} units unexplained`];
+    return heat(rows, days, f) + `<div class="lgd"><span><i class="e0"></i>Bill matches occupancy</span><span><i class="e1"></i>Slightly high</span><span><i class="e2"></i>High</span><span><i class="e3"></i>Very high</span><span><i class="e4"></i>Mostly unexplained</span></div><p class="note">* rows marked with a star stand for all the other blocks on that floor (no sampled room of their own).</p>`;
   }
   function scatter(r) {
-    const g = r.reg, W = CW(), H = 220, pl = 44, pt = 10, pb = 28, xs = g.pts.map(p => p[0]), x0 = Math.min(...xs), x1 = Math.max(...xs) || 1, ys = g.pts.map(p => p[1]);
-    const ymax = niceMax(Math.max(...ys)), ymin = Math.min(...ys) * .85, X = v => pl + (W - pl - 12) * (x1 === x0 ? .5 : (v - x0) / (x1 - x0)), Y = v => H - pb - (H - pt - pb) * (v - ymin) / (ymax - ymin);
-    return `<svg viewBox="0 0 ${W} ${H}" class="chart-svg" role="img" aria-label="Daily units against occupancy">${[0, 1, 2, 3].map(i => { const v = ymin + (ymax - ymin) * i / 3, y = Y(v); return `<line x1="${pl}" x2="${W - 8}" y1="${y}" y2="${y}" class="gl"/><text x="${pl - 6}" y="${y + 3.5}" text-anchor="end" class="tx">${short(v)}</text>`; }).join('')}
-      ${g.pts.map(p => `<circle cx="${X(p[0])}" cy="${Y(p[1])}" r="3.6" class="dot"/>`).join('')}<line x1="${X(x0)}" y1="${Y(g.a + g.b * x0)}" x2="${X(x1)}" y2="${Y(g.a + g.b * x1)}" class="ln2"/>
-      <text x="${(pl + W) / 2}" y="${H - 6}" text-anchor="middle" class="tx">share of room-windows occupied that day →</text></svg>`;
+    const pts = r.days.map(d => [100 * d.occ, d.units]), W = CW(), H = 220, pl = 46, pt = 10, pb = 30, xs = pts.map(p => p[0]), x0 = Math.min(...xs), x1 = Math.max(...xs) || 1, ys = pts.map(p => p[1]);
+    const ymax = niceMax(Math.max(...ys)), X = v => pl + (W - pl - 12) * (x1 === x0 ? .5 : (v - x0) / (x1 - x0)), Y = v => H - pb - (H - pt - pb) * v / ymax;
+    return `<svg viewBox="0 0 ${W} ${H}" class="chart-svg" role="img" aria-label="Units billed against how occupied the rooms were">${[0, 1, 2, 3, 4].map(i => { const y = Y(ymax * i / 4); return `<line x1="${pl}" x2="${W - 8}" y1="${y}" y2="${y}" class="gl"/><text x="${pl - 6}" y="${y + 3.5}" text-anchor="end" class="tx">${short(ymax * i / 4)}</text>`; }).join('')}
+      ${pts.map((p, i) => `<circle cx="${X(p[0])}" cy="${Y(p[1])}" r="3.6" class="dot"><title>${r.days[i].date}: ${nf(p[0])}% occupied, ${nf(p[1])} units</title></circle>`).join('')}
+      <text x="${(pl + W) / 2}" y="${H - 6}" text-anchor="middle" class="tx">% of rooms occupied that day →</text></svg>`;
+  }
+  /** one day, floor by floor: each sampled room across the four parts of the day */
+  function dayDetail(r, d) {
+    const rows = []; let last = null;
+    r.rooms.forEach(x => {
+      if (x.floor !== last) { last = x.floor; rows.push(`<div class="dg-f">Floor ${x.floor}</div>`); }
+      const p = x.p[d];
+      rows.push(`<div class="dg"><b>${esc(x.room)}</b>${[0, 1, 2, 3].map(i => `<i class="${p && p[i] >= 0 ? oBin(p[i] / 100) : 'hc0'}" title="${PERIODS[i]} ${PHRS[i]}: ${p && p[i] >= 0 ? p[i] + '% occupied' : 'no data'}"></i>`).join('')}<small>${p ? 'empty ≈ ' + nf(24 * (1 - p.filter(a => a >= 0).reduce((s, a, _, v) => s + a / v.length, 0) / 100), 1) + ' h' : 'no data'}</small></div>`);
+    });
+    return `<div class="dg dg-h"><b></b>${PERIODS.map((p, i) => `<span title="${PHRS[i]}">${p}</span>`).join('')}<small></small></div>${rows.join('')}`;
   }
 
   /* ---------- rendering ---------- */
-  const opts = () => { const s = S.get().settings; return { rate: +s.rate || (st.bill && st.bill.parsed.rate) || C.RATE_INR, N: +s.hostelRooms || C.HOSTEL_A.rooms, minMin: +s.minMin || 15, ratedMax: C.RATED.units }; };
+  const opts = () => { const s = S.get().settings; return { rate: +s.rate || (st.bill && st.bill.parsed.rate) || C.RATE_INR, N: +s.hostelRooms || C.HOSTEL_A.rooms, perFloor: C.HOSTEL_A.perFloor, floors: C.HOSTEL_A.floors, blockSize: +s.blockSize || 8, minMin: +s.minMin || 15, ratedMax: C.RATED.units }; };
   const wifiOpts = () => { const s = S.get().settings; return { windowMin: s.windowMin, smooth: s.smooth, assumeHvac: s.assumeHvac, minStreak: s.minStreak, hvacKw: C.HVAC_KW }; };
 
   function controls() {
     const s = S.get().settings, H = C.HOSTEL_A, auto = st.bill && st.bill.parsed.rate;
     return `<div class="card glass"><h3>${I('building-2', 19)}${esc(H.name)} <small style="font-weight:500;color:var(--muted)">(${esc(H.alias)})</small></h3>
-      <p class="d">The Wi-Fi data covers a sample of rooms in this hostel. Results are scaled to all ${H.rooms} rooms (${H.floors} floors × ${H.perFloor}). Changes recalculate straight away.</p>
+      <p class="d">${H.floors} floors × ${H.perFloor} rooms = ${H.rooms} rooms. Rooms are wired in groups, so electricity can only be read for a whole group, never for one room. Each group is ${s.blockSize} rooms, so a floor has ${Math.ceil(H.perFloor / s.blockSize)} groups (the last one is smaller). Changes recalculate straight away.</p>
       <div class="en2"><div><label class="fl" for="en-t">Price per unit (₹)</label><input class="field" id="en-t" type="number" min="0" step="0.05" value="${s.rate || ''}" placeholder="${auto ? 'auto: ₹' + nf(auto, 2) + ' from bill' : 'auto from bill (₹' + C.RATE_INR + ' if none)'}"></div>
       <div><label class="fl" for="en-n">Rooms in hostel</label><input class="field" id="en-n" type="number" min="1" step="1" value="${s.hostelRooms}"></div>
-      <div><label class="fl" for="en-m">Min. minutes of data / room-day</label><input class="field" id="en-m" type="number" min="5" max="1440" step="5" value="${s.minMin}"></div></div></div>`;
+      <div><label class="fl" for="en-b">Rooms wired together</label><input class="field" id="en-b" type="number" min="1" max="58" step="1" value="${s.blockSize}"></div>
+      <div><label class="fl" for="en-m">Min. minutes of Wi-Fi data / day</label><input class="field" id="en-m" type="number" min="5" max="1440" step="5" value="${s.minMin}"></div></div></div>`;
   }
   function dropCard(id, icon, title, sub, name, extra, acc) {
     return `<div class="card glass"><h3>${I(icon, 19)}${title}</h3><p class="d">${sub}</p>
@@ -254,12 +304,12 @@ window.Energy = (function () {
       <input type="file" id="f-${id}" accept="${acc[0]}" class="hide">${extra || ''}</div>`;
   }
   function billInfo() {
-    const paste = `<details class="dt" ${st.pasteOpen ? 'open' : ''}><summary>Or type / paste the daily units</summary><p class="note">One day per line: date, then units (a third number is read as the amount in ₹).</p>
+    const paste = `<details class="dt" ${st.pasteOpen ? 'open' : ''}><summary>Or type / paste the units</summary><p class="note">One line per day (or per month): the date, then the units. A third number is read as the amount in ₹.</p>
       <textarea class="field" id="en-paste" rows="6" spellcheck="false" placeholder="1-May-2026\t4260&#10;2-May-2026\t4500&#10;3-May-2026\t4820">${esc(st.paste)}</textarea>
       <div class="btnrow"><button class="btn" id="en-pu">${I('circle-check', 15)}Use these numbers</button><button class="btn ghost" id="en-sm">${I('file-spreadsheet', 15)}Try the sample bill</button></div></details>`;
     if (!st.bill) return paste;
     const b = st.bill.parsed, t = st.bill.table, heads = t.heads, sel = (k, v) => `<select class="field" data-pk="${k}">${heads.map(h => `<option ${h === v ? 'selected' : ''}>${esc(h)}</option>`).join('')}</select>`;
-    return `<div class="note" style="margin-top:12px"><b>${b.days.length} days</b> read (${b.days[0]} to ${b.days[b.days.length - 1]}), ${nf(b.total)} units in total · bill type: <b>${b.type}</b>${b.rate ? ` · bill rate ₹${nf(b.rate, 2)}/unit` : ''}</div>
+    return `<div class="note" style="margin-top:12px"><b>${b.days.length} days</b> read (${b.days[0]} to ${b.days[b.days.length - 1]}), ${nf(b.total)} units in total · the bill is <b>${b.gran === 'month' ? 'monthly' : 'daily'}</b>${b.rate ? ` · bill rate ₹${nf(b.rate, 2)}/unit` : ''}</div>
       ${t.meta.length ? `<details class="dt"><summary>Bill details found above the table</summary><p class="note">${t.meta.map(esc).join('<br>')}</p></details>` : ''}
       <details class="dt"><summary>Columns used</summary><div class="en2"><div><label class="fl">${b.cols.from ? 'From date' : 'Date'}</label>${sel(b.cols.from ? 'from' : 'date', b.cols.from || b.cols.date)}</div>${b.cols.to ? `<div><label class="fl">To date</label>${sel('to', b.cols.to)}</div>` : ''}
       <div><label class="fl">Units</label>${sel('units', b.cols.units)}</div><div><label class="fl">Type</label><select class="field" data-pk="type">${['daily', 'cumulative', 'period'].map(x => `<option ${x === b.type ? 'selected' : ''}>${x}</option>`).join('')}</select></div></div>
@@ -269,52 +319,115 @@ window.Energy = (function () {
   function kpi(cls, icon, v, label, sub) { return `<div class="kp ${cls}"><div class="kh">${I(icon, 15)}<span>${label}</span></div><b>${v}</b><small>${sub}</small></div>`; }
   function results() {
     const r = st.res; if (!r) return '';
-    const t = r.t, rm = r.roomList.filter(x => x.units > 0).slice(0, 10), fl = Object.entries(r.floors).filter(e => e[1] > 0).map(([l, v]) => ({ l, v }));
-    const scaled = r.f > 1.001 ? `<p class="note" style="margin-top:0">${r.rooms} rooms have Wi-Fi data. Totals and the day, floor and money figures are multiplied by <b>${nf(r.f, 2)}</b> (${r.N} ÷ ${r.rooms}) to cover every room. The room list and map show the sampled rooms only.</p>` : '';
-    return `<div class="rhd"><h2 class="h2 sm">${I('indian-rupee', 20)}Savings report</h2><span class="tag occ">${esc(r.hostel)} · ${md(r.cols.from)} to ${md(r.cols.to)}</span></div>
-      <div class="kpis">${kpi('g', 'indian-rupee', '₹' + nf(t.rupees), 'Money that could be saved', `${nf(t.pct, 1)}% of the ₹${nf(t.billU * r.rate)} billed on these days`)}
-        ${kpi('r', 'zap', nf(t.waste), 'Units wasted', `${nf(t.full)} whole-day + ${nf(t.idle)} idle-hours`)}
-        ${kpi('a', 'building-2', nf(t.flaggedRoomDays), 'Room-days flagged', `empty all day with AC on · ${t.flaggedRooms} of ${r.rooms} sampled rooms`)}
-        ${kpi('t', 'users', nf(t.occPct) + '%', 'Rooms occupied', `of room-windows scored · AC on in ${nf(t.acPct)}%`)}
-        ${kpi('t', 'calendar-days', t.nDays, 'Days mapped', `${t.billDays} in the bill · ${t.wifiDays} with Wi-Fi data`)}
+    const t = r.t, u = unit(r), blocks = r.entries.filter(e => e.waste > 0).sort((a, b) => b.waste - a.waste).slice(0, 10), fmax = Math.max(...r.floors.map(f => f.waste), 1);
+    const day = d => r.days.find(x => x.date === d) || r.days[0], sd = st.day && r.days.some(x => x.date === st.day) ? st.day : r.worstDay;
+    const demoTag = r.demo ? `<div class="note demo-note">${I('flask-conical', 15)}<span>You are looking at <b>sample results</b> made from the synthetic Hostel A files. Add your own Wi-Fi file and bill above to replace them.</span></div>` : '';
+    return `${demoTag}<div class="rhd"><h2 class="h2 sm">${I('indian-rupee', 20)}Savings report</h2><span class="tag occ">${esc(r.hostel)} · ${md(r.cols.from)} to ${md(r.cols.to)} · ${r.gran === 'month' ? 'monthly' : 'daily'} bill</span></div>
+      <div class="kpis">${kpi('g', 'indian-rupee', '₹' + nf(t.rupeesPer), `Could be saved per ${u}`, `₹${nf(t.rupees)} over ${t.nDays} days · ${nf(t.pct, 1)}% of the bill`)}
+        ${kpi('r', 'zap', nf(t.wastePer), `Units wasted per ${u}`, `${nf(t.waste)} units in total`)}
+        ${kpi('t', 'activity', nf(t.usedPer), `Units used per ${u}`, `${nf(t.billU)} units billed · peak ${nf(t.peakUnits)} in a day`)}
+        ${kpi('a', 'building-2', `${t.flaggedBlocks} of ${r.totalBlocks}`, 'Room groups flagged', `groups of ${r.blockSize} rooms whose bill stayed high while mostly empty, on 1 day in 10 or more`)}
+        ${kpi('t', 'users', nf(t.occPct) + '%', 'Rooms occupied', `on average · empty about ${nf(t.emptyH, 1)} h a day`)}
         ${kpi('t', 'leaf', nf(t.co2), 'kg CO₂ avoidable', `at ${C.CO2_KG} kg per unit`)}</div>
-      ${scaled}
-      <div class="rgrid"><div class="card glass full"><h3>${I('chart-column', 19)}Units per day</h3><p class="d">Each bar is what the hostel was billed that day; the red part is the electricity estimated to go on empty rooms with the AC on.</p>${dailyChart(r, st.bill.parsed)}</div>
-      <div class="card glass"><h3>${I('trending-up', 19)}Rupees saved if switched off</h3><p class="d">Running total at ₹${nf(r.rate, 2)} per unit.</p>${cumChart(r)}</div>
-      <div class="card glass"><h3>${I('activity', 19)}Baseline per room</h3><p class="d">What one room draws in a day, compared with the flagged rooms.</p>${hbars([{ l: 'Rated max, 24 h', v: r.ratedMax }, { l: 'Baseline (peak day)', v: r.baseline }, { l: 'Flagged AC room', v: r.flagAvg }], v => nf(v, 1) + ' u')}<p class="note">Rated max is every appliance running all day. Baseline is the busiest day (${md(r.topDay)}) billed units ÷ rooms. A flagged room is charged what an AC-on room drew that day, never more than the rated max.</p></div>
-      ${fl.length ? `<div class="card glass"><h3>${I('layers', 19)}Waste by floor</h3><p class="d">Whole hostel, units wasted.</p>${hbars(fl, v => nf(v) + ' u · ₹' + nf(v * r.rate))}</div>` : ''}
-      ${rm.length ? `<div class="card glass"><h3>${I('triangle-alert', 19)}Rooms wasting the most</h3><p class="d">Sampled rooms, units wasted over the period.</p>${hbars(rm.map(x => ({ l: x.room, v: x.units })), v => nf(v, 1) + ' u · ₹' + nf(v * r.rate))}</div>` : ''}
-      <div class="card glass full"><h3>${I('calendar-days', 19)}When each room was occupied</h3><p class="d">One row per sampled room, one column per day with both Wi-Fi data and a bill.</p>${heat(r)}</div>
-      ${r.reg ? `<div class="card glass"><h3>${I('activity', 19)}Does the bill follow occupancy?</h3><p class="d">Daily units against how occupied the sample was: <b>units ≈ ${nf(r.reg.a)} + ${nf(r.reg.b)} × occupancy</b> (R² ${nf(r.reg.r2, 2)}). ${r.reg.r2 < 0.3 ? 'The bill barely moves with occupancy on these days, so treat the room figures as estimates.' : 'The bill tracks occupancy, so splitting it across rooms is a reasonable approximation.'}</p>${scatter(r)}</div>` : ''}
+      <p class="note" style="margin-top:0">Only ${r.sampled} of the ${r.N} rooms have Wi-Fi data, so each group of ${r.blockSize} rooms is judged from the sampled rooms on its floor. These are estimates, not meter readings.</p>
+      <div class="rgrid"><div class="card glass full"><h3>${I('chart-column', 19)}Units used and wasted per ${u}</h3><p class="d">Each bar is what the whole hostel was billed in a ${u}. The red part is our estimate of electricity used by rooms that were empty.</p>${bars(r, true)}<div class="lgd"><span><i class="b1"></i>Units used</span><span><i class="b2"></i>Estimated waste</span></div></div>
+      <div class="card glass full"><h3>${I('indian-rupee', 19)}Rupees that could be saved per ${u}</h3><p class="d">Wasted units × ₹${nf(r.rate, 2)} per unit. If the empty rooms had been switched off, this is what each ${u} would have saved.</p>${bars(r, false)}</div>
+      <div class="card glass"><h3>${I('activity', 19)}How much can one room use?</h3><p class="d">Units one room can use in a ${u}.</p>${hbars([{ l: 'All appliances on, all ' + u, v: r.rated }, { l: 'Busiest ' + u + ' (baseline)', v: r.baseline }, { l: 'Average room', v: t.usedPer / r.N }], v => nf(v, 1) + ' u', r.rated, true)}<p class="note">The busiest ${u} is the <b>baseline</b>: a room that is occupied all day cannot use more than this. It is the bill of the busiest ${u} (${r.gran === 'month' ? monLabel(r.topDay) : md(r.topDay)}) divided by ${r.N} rooms. A room with the AC, geyser, fan, lights and chargers all running would use the first bar.</p></div>
+      <div class="card glass"><h3>${I('layers', 19)}Waste by floor</h3><p class="d">Estimated units wasted on each of the ${r.floorsN} floors over the whole period.</p>${hbars(r.floors.map(f => ({ l: 'Floor ' + f.floor, v: f.waste })), (v, i) => (r.floors.find(f => 'Floor ' + f.floor === i.l).none ? 'no Wi-Fi data' : nf(v) + ' u · ₹' + nf(v * r.rate)), fmax, true)}</div>
+      ${blocks.length ? `<div class="card glass full"><h3>${I('triangle-alert', 19)}Room groups wasting the most</h3><p class="d">Each line is a group of ${r.blockSize} rooms wired together. “Other” lines stand for all the groups on that floor without a sampled room.</p>${hbars(blocks.map(e => ({ l: e.label, v: e.waste })), (v, i) => nf(v) + ' u · ₹' + nf(v * r.rate), 0, true)}
+        <p class="note">Rooms in these groups were empty for about ${nf(blocks[0].emptyH, 1)} h a day at the top, while the hostel's bill stayed high.</p></div>` : ''}
+      <div class="card glass full"><h3>${I('clock', 19)}A closer look at one day</h3><p class="d">When each sampled room was occupied, in four parts of the day. Pick a day.</p>
+        <select class="field" id="en-day" style="max-width:260px">${r.days.map(d => `<option value="${d.date}" ${d.date === sd ? 'selected' : ''}>${d.date} · ${nf(d.units)} units billed</option>`).join('')}</select>
+        <div id="en-dd" style="margin-top:12px">${dayDetail(r, sd)}</div><div class="lgd"><span><i class="o4"></i>Occupied</span><span><i class="o2"></i>About half</span><span><i class="o0"></i>Empty</span><span><i class="hc0"></i>No data</span></div>
+        <p class="note">Estimated waste that day: <b>${nf(day(sd).waste)} units</b> (₹${nf(day(sd).waste * r.rate)}) out of ${nf(day(sd).units)} billed.</p></div>
+      <div class="card glass full"><h3>${I('calendar-days', 19)}When each room was occupied</h3><p class="d">One row per sampled room, floor by floor. Each square is a day: green means the room was occupied most of the day, red means it was empty most of the day.</p>${roomMap(r)}</div>
+      <div class="card glass full"><h3>${I('triangle-alert', 19)}Where the bill is higher than occupancy explains</h3><p class="d">One row per group of rooms, floor by floor. Dark red squares are days when the hostel's bill stayed high although the rooms were mostly empty.</p>${blockMap(r)}</div>
+      <div class="card glass"><h3>${I('activity', 19)}Does the bill follow the rooms being used?</h3><p class="d">Each dot is one day. Further right means more rooms were occupied; higher means a bigger bill.</p>${scatter(r)}
+        <p class="note">On the quietest days (about ${nf(100 * r.link.quiet.occ)}% occupied) the hostel was billed about <b>${nf(r.link.quiet.units)} units</b>; on the busiest days (about ${nf(100 * r.link.busy.occ)}% occupied) about <b>${nf(r.link.busy.units)} units</b>. The bill rises when people are in, so a day with a high bill but few people in is where waste is likely to hide.</p></div>
       <div class="card glass full"><h3>${I('clipboard-list', 19)}How this was worked out</h3>
-        <p class="note" style="margin-top:0">1. The saved model scores every room's Wi-Fi windows as occupied or empty. It is not retrained here.<br>
-        2. For each day in both files, <b>units billed ÷ ${r.N} rooms</b> is one room's share. The highest, <b>${nf(r.baseline, 2)} units</b> on ${md(r.topDay)}, is the baseline: the most a room used all day can draw.<br>
-        3. A room with at least ${S.get().settings.minMin} minutes of data that was <b>never occupied with its AC on</b> all day is flagged. It is charged what an AC-on room drew that day (the share, divided by the fraction of rooms with the AC on).<br>
-        4. On days a room was used, the part of its windows spent empty with the AC on is charged as idle-hours waste.<br>
-        5. Sampled rooms are scaled to the hostel, then units × ₹${nf(r.rate, 2)} gives the rupees. The AC counts as on when the file has no HVAC column. Day totals come from the whole hostel, so room figures are estimates, not meter readings.</p>
-        <div class="btnrow"><button class="btn" id="en-x">${I('download', 15)}Export room-day CSV</button></div></div></div>`;
+        <p class="note" style="margin-top:0">1. The saved model reads the Wi-Fi signal of each sampled room and decides, every few minutes, whether the room was occupied. It is not retrained here.<br>
+        2. We turn that into how much of the day each room was occupied, using all four parts of the day (morning, afternoon, evening, night).<br>
+        3. The bill is for the whole hostel, so each room gets an equal share: units billed ÷ ${r.N} rooms.<br>
+        4. The busiest ${u} sets the <b>baseline</b>: the most one room can use if it is occupied all ${u}. If a room was occupied for half the ${u}, about half the baseline can be explained by people being there.<br>
+        5. Anything above that, for rooms that were empty part of the ${u}, is the estimated waste. We cannot say exactly which room wasted it or whether the AC was on, only that the bill was higher than the occupancy explains.<br>
+        6. Waste × ₹${nf(r.rate, 2)} gives the rupees. Rooms are wired in groups of ${r.blockSize}, so results are shown per group, per floor and for the hostel, never per single room.</p>
+        <div class="btnrow"><button class="btn" id="en-x">${I('download', 15)}Download the day-by-day CSV</button></div></div></div>`;
   }
 
   function page() {
     const hint = st.err ? `<div class="err">${esc(st.err)}</div>` : st.busy ? `<p class="note">${esc(st.busy)}</p>` : '';
-    return `<div class="intro glass"><b>${I('indian-rupee', 18)}Electricity savings · Hostel A</b><span>Add the Wi-Fi occupancy file and the hostel's daily electricity bill. Twinergy finds the rooms that sat empty with the AC on, and the units and rupees wasted.</span></div>
+    return `<div class="intro glass"><b>${I('indian-rupee', 18)}Electricity savings · Hostel A</b><span>Add the Wi-Fi occupancy file and the hostel's electricity bill (daily or monthly). Twinergy shows how much electricity went to empty rooms, and what it cost.</span></div>
       ${controls()}
       ${dropCard('wifi', 'wifi', '1 · Wi-Fi occupancy data', 'The same file the Wi-Fi tab reads (Timestamp, Room, RSSI…).', st.wifi ? `${st.wifiName} · ${st.wifi.summary.rooms} rooms · ${st.wifi.summary.windows.toLocaleString()} windows` : '', '', ['.xlsx,.xls,.csv,text/csv', '.xlsx · .xls · .csv'])}
-      ${dropCard('bill', 'file-spreadsheet', '2 · Electricity bill', 'Daily units for the whole hostel, from a CSV, Excel or PDF bill, or typed in below.', st.bill ? `${st.billName} · ${st.bill.parsed.days.length} days` : '', billInfo(), ['.xlsx,.xls,.csv,.pdf,text/csv,application/pdf', '.csv · .xlsx · .xls · .pdf'])}
+      ${dropCard('bill', 'file-spreadsheet', '2 · Electricity bill', 'Units for the whole hostel, per day or per month, from a CSV, Excel or PDF bill, or typed in below.', st.bill ? `${st.billName} · ${st.bill.parsed.days.length} days` : '', billInfo(), ['.xlsx,.xls,.csv,.pdf,text/csv,application/pdf', '.csv · .xlsx · .xls · .pdf'])}
       ${hint}<div id="en-out">${results()}</div>`;
   }
+
+  /* ---------- summary for the other tabs ---------- */
+  function summary(r) {
+    const t = r.t;
+    return { demo: !!r.demo, hostel: r.hostel, gran: r.gran, from: r.cols.from, to: r.cols.to, units: t.billU, waste: t.waste, rupees: t.rupees, pct: t.pct, rate: r.rate, usedPer: t.usedPer, wastePer: t.wastePer, rupeesPer: t.rupeesPer, nDays: t.nDays,
+      flaggedBlocks: t.flaggedBlocks, totalBlocks: r.totalBlocks, blockSize: r.blockSize, co2: t.co2, occPct: t.occPct, emptyH: t.emptyH, sampled: r.sampled,
+      top: r.entries.filter(e => e.waste > 0).sort((a, b) => b.waste - a.waste).slice(0, 10).map(e => ({ label: e.label, floor: e.floor, units: e.waste, rupees: e.rupees, occ: e.meanOcc, emptyH: e.emptyH, first: e.first, flag: e.flag, flagDays: e.flagDays, days: e.days })),
+      floors: r.floors.map(f => ({ floor: f.floor, units: f.waste, rupees: f.rupees, occ: f.occ })) };
+  }
+  function publish(r) {
+    const x = summary(r); S.setSavings(x);
+    const L = window.locateRoom, list = r.entries.filter(e => e.flag).sort((a, b) => b.waste - a.waste).slice(0, 16).map(e0 => { const e = { label: e0.label, first: e0.first, flagDays: e0.flagDays, days: e0.days, emptyH: e0.emptyH, units: e0.waste, rupees: e0.rupees, occ: e0.meanOcc }, loc = L(String(e.first));
+      return { id: 'sv-' + e.label, room: e.label.replace(/^Floor \d · /, ''), building: C.HOSTEL_A.name, floor: loc.floor, guard: loc.guard, status: 'pending', createdAt: Date.now(), source: 'savings',
+        msg: `On ${e.flagDays} of ${e.days} days the hostel's bill stayed high while these rooms were mostly empty (about ${nf(e.emptyH, 1)} h a day on average). About ${nf(e.units)} units (₹${nf(e.rupees)}) cannot be explained by anyone being in the rooms.`, wifi: `${nf(100 * e.occ)}% occupied on average · ${x.from} to ${x.to}` }; });
+    S.setSavingsAlerts(list);
+  }
+  async function ensureDemo() {
+    if (st.res) return;
+    try {
+      const r = await (await fetch('sample-data/demo-hostelA.json')).json(); if (st.res || r.v !== 2) return;
+      r.demo = true; st.res = r; const cur = S.get().savings; if (!cur || cur.demo) publish(r);
+    } catch (e) { /* demo is optional */ }
+    if (root) draw();
+  }
+
+  /* ---------- Wi-Fi tab: the same results, floor by floor ---------- */
+  function monitorHtml(m) {
+    const r = st.res; if (!r) return `<div class="empty glass">${I('wifi-off', 20)}<br>No data yet. Upload a Wi-Fi file in the Savings tab.</div>`;
+    const fl = Math.min(r.floorsN, Math.max(1, m.floor || 1)), d = r.days.some(x => x.date === m.day) ? m.day : r.worstDay, es = r.entries.filter(e => e.floor === fl).sort((a, b) => a.first - b.first), rooms = r.rooms.filter(x => x.floor === fl), dd = r.days.find(x => x.date === d);
+    return `<div class="card glass wst"><h3>${I('cpu', 18)}Occupancy detection${r.demo ? ' · sample data' : ''}</h3>
+      <div class="er"><span>Rooms with Wi-Fi data</span><b>${r.sampled} of ${r.N}</b></div><div class="er"><span>Rooms occupied (average)</span><b>${nf(r.t.occPct)}%</b></div>
+      <div class="er"><span>Empty on average</span><b>${nf(r.t.emptyH, 1)} h a day</b></div><div class="er"><span>Room groups flagged</span><b style="color:var(--red)">${r.t.flaggedBlocks} of ${r.totalBlocks}</b></div>
+      <div class="er"><span>Period</span><b>${md(r.cols.from)} to ${md(r.cols.to)}</b></div></div>
+      <div class="seg" id="mf-seg">${Array.from({ length: r.floorsN }, (_, i) => `<button data-wf="mfloor" data-floor="${i + 1}" class="${i + 1 === fl ? 'on' : ''}">Floor ${i + 1}</button>`).join('')}</div>
+      <div class="card glass" style="margin-top:12px"><h3>${I('clock', 19)}Floor ${fl} · ${d}</h3><select class="field" data-wf="mday" style="max-width:260px">${r.days.map(x => `<option value="${x.date}" ${x.date === d ? 'selected' : ''}>${x.date}</option>`).join('')}</select>
+        <div style="margin-top:12px">${rooms.length ? dayDetail({ rooms }, d) : '<p class="note">No sampled rooms on this floor.</p>'}</div></div>
+      <div class="card glass wst"><h3>${I('layers', 19)}Room groups on floor ${fl}</h3><p class="d">Bill share ${nf(dd.share, 1)} units per room that day, baseline ${nf(r.baselineDay, 1)}.</p>
+        ${es.map(e => { const o = e.o[d], w = e.w[d]; return `<div class="er"><span>${esc(e.label.replace(/^Floor \d · /, ''))}</span><b ${w > 0.5 * e.nRooms ? 'style="color:var(--red)"' : ''}>${o == null ? 'no data' : nf(100 * o) + '% occupied · ' + nf(w) + ' u unexplained'}</b></div>`; }).join('')}</div>`;
+  }
+
+  /* ---------- exports ---------- */
+  const q = c => '"' + String(c).replace(/"/g, '""') + '"';
+  function dayCsv() {
+    const r = st.res; if (!r) return '';
+    const L = [['Room_group', 'Floor', 'Date', 'Occupied_share_of_day', 'Empty_hours', 'Bill_share_per_room_units', 'Estimated_waste_units', 'Estimated_waste_rupees']], sh = Object.fromEntries(r.days.map(d => [d.date, d.share]));
+    r.entries.slice().sort((a, b) => a.floor - b.floor || a.first - b.first).forEach(e => Object.keys(e.w).sort().forEach(d => L.push([e.label, e.floor, d, e.o[d], (24 * (1 - e.o[d])).toFixed(1), sh[d].toFixed(3), e.w[d], (e.w[d] * r.rate).toFixed(2)])));
+    return L.map(row => row.map(q).join(',')).join('\n');
+  }
+  function summaryCsv() {
+    const r = st.res; if (!r) return '';
+    const t = r.t, u = unit(r), L = [['Twinergy savings summary'], ['Hostel', r.hostel], ['Bill', r.gran === 'month' ? 'monthly' : 'daily'], ['Period', r.cols.from + ' to ' + r.cols.to], ['Price per unit (INR)', r.rate.toFixed(2)], [],
+      [`Units used per ${u} (average)`, t.usedPer.toFixed(1)], [`Units wasted per ${u} (average)`, t.wastePer.toFixed(1)], [`Rupees that could be saved per ${u} (average)`, Math.round(t.rupeesPer)], ['Units used in total', t.billU.toFixed(0)], ['Units wasted in total (estimate)', t.waste.toFixed(0)],
+      ['Rupees that could be saved in total', Math.round(t.rupees)], ['Share of the bill (%)', t.pct.toFixed(1)], [`Baseline: most one room can use per ${u}`, r.baseline.toFixed(2)], ['Room groups flagged', t.flaggedBlocks + ' of ' + r.totalBlocks], [], [Unit(r), 'Units used', 'Units wasted', 'Rupees']];
+    r.buckets.forEach(b => L.push([b.key, b.units.toFixed(0), b.waste.toFixed(1), Math.round(b.rupees)]));
+    L.push([], ['Floor', 'Units wasted', 'Rupees']); r.floors.forEach(f => L.push(['Floor ' + f.floor, f.waste.toFixed(0), Math.round(f.rupees)]));
+    L.push([], ['Room group', 'Units wasted', 'Rupees', 'Occupied (%)', 'Empty hours a day']); r.entries.slice().sort((a, b) => b.waste - a.waste).forEach(e => L.push([e.label, e.waste.toFixed(0), Math.round(e.rupees), Math.round(100 * e.meanOcc), e.emptyH.toFixed(1)]));
+    return L.map(row => row.map(q).join(',')).join('\n');
+  }
+  function download(name, csv) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
 
   /* ---------- flow ---------- */
   function recompute() {
     st.err = '';
     if (st.wifi && st.bill) {
-      try {
-        st.res = analyze(st.wifi, st.bill.parsed, opts());
-        const r = st.res, t = r.t;
-        S.setSavings({ hostel: r.hostel, from: r.cols.from, to: r.cols.to, units: t.billU, waste: t.waste, full: t.full, idle: t.idle, rupees: t.rupees, pct: t.pct, rooms: r.rooms, flaggedRooms: t.flaggedRoomDays, co2: t.co2, rate: r.rate,
-          top: r.roomList.filter(x => x.units > 0).slice(0, 5).map(x => ({ room: x.room, units: x.units, rupees: x.rupees })) });
-      } catch (e) { st.res = null; st.err = e.message; }
-    } else st.res = null;
+      try { st.res = analyze(st.wifi, st.bill.parsed, opts()); st.res.demo = false; publish(st.res); } catch (e) { st.err = e.message; }
+    } else if (st.wifi || st.bill) { /* wait for the other file; sample results stay on screen */ }
   }
   function draw() { if (!root) return; const y = scroller.scrollTop; root.innerHTML = page(); bind(); scroller.scrollTop = y; }
   const tick = () => new Promise(r => setTimeout(r, 30));
@@ -336,12 +449,12 @@ window.Energy = (function () {
       const buffer = await file.arrayBuffer();
       const sheets = /\.pdf$/i.test(file.name) ? await pdfAoa(buffer) : (await window.Compute.call('aoa', { buffer, name: file.name })).sheets;
       setBill(tableFromSheets(sheets), file.name);
-    } catch (e) { st.busy = ''; st.bill = null; st.res = null; st.err = 'Could not read the bill: ' + e.message; }
+    } catch (e) { st.busy = ''; st.bill = null; st.err = 'Could not read the bill: ' + e.message; }
     draw();
   }
   function useText(txt, name) {
     st.paste = txt; st.pasteOpen = true; st.err = '';
-    try { setBill(tableFromText(txt), name || 'Typed daily units'); } catch (e) { st.bill = null; st.res = null; st.err = e.message; }
+    try { setBill(tableFromText(txt), name || 'Typed units'); } catch (e) { st.bill = null; st.err = e.message; }
     draw();
   }
   function repick(k, v) {
@@ -349,15 +462,12 @@ window.Energy = (function () {
     try { st.bill.parsed = readBill(st.bill.table, st.pick); recompute(); } catch (e) { st.err = e.message; }
     draw();
   }
-  function exportCsv() {
-    const r = st.res; if (!r) return;
-    const L = [['Room', 'Floor', 'Date', 'State', 'Units_share_that_day', 'Wasted_units', 'Wasted_rupees']];
-    const st4 = ['not enough data', 'occupied', 'empty, AC off', 'empty all day, AC on'], by = Object.fromEntries(r.days.map(d => [d.date, d]));
-    r.roomList.forEach(x => Object.keys(x.cells).sort().forEach(d => { const c = x.cells[d], u = c === 3 ? by[d].perAc : 0; L.push([x.room, x.floor, d, st4[c], by[d].share.toFixed(3), u.toFixed(3), (u * r.rate).toFixed(2)]); }));
-    const csv = L.map(row => row.join(',')).join('\n'), a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = 'hostelA_savings_by_room_day.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  function setS(k, v) { S.set({ settings: Object.assign({}, S.get().settings, { [k]: v }) }, 'settings'); recompute(); const o = root && root.querySelector('#en-out'); if (o) o.innerHTML = results(); const e = root && root.querySelector('.err'); if (e && !st.err) e.remove(); bindOut(); }
+  function bindOut() {
+    const $ = s => root && root.querySelector(s); if (!root) return;
+    const x = $('#en-x'); if (x) x.onclick = () => download('hostelA_savings_by_day.csv', dayCsv());
+    const dsel = $('#en-day'); if (dsel) dsel.onchange = () => { st.day = dsel.value; $('#en-dd').innerHTML = dayDetail(st.res, st.day); };
   }
-  function setS(k, v) { S.set({ settings: Object.assign({}, S.get().settings, { [k]: v }) }, 'settings'); recompute(); const o = root && root.querySelector('#en-out'); if (o) o.innerHTML = results(); const e = root && root.querySelector('.err'); if (e && !st.err) e.remove(); }
   function bind() {
     const $ = s => root.querySelector(s);
     const drop = (id, fn) => { const d = $('#dr-' + id); $('#f-' + id).onchange = e => { fn(e.target.files[0]); e.target.value = ''; };
@@ -365,13 +475,14 @@ window.Energy = (function () {
     drop('wifi', loadWifi); drop('bill', loadBill);
     $('#en-t').oninput = e => setS('rate', Math.max(0, +e.target.value || 0));
     $('#en-n').oninput = e => setS('hostelRooms', Math.max(1, +e.target.value || C.HOSTEL_A.rooms));
+    $('#en-b').oninput = e => setS('blockSize', Math.min(58, Math.max(1, Math.round(+e.target.value) || 8)));
     $('#en-m').oninput = e => setS('minMin', Math.min(1440, Math.max(5, +e.target.value || 15)));
     root.querySelectorAll('[data-pk]').forEach(el => { el.onchange = () => repick(el.dataset.pk, el.value); });
     const pt = $('#en-paste'); if (pt) { pt.oninput = () => { st.paste = pt.value; }; $('#en-pu').onclick = () => useText(pt.value); }
-    const sm = $('#en-sm'); if (sm) sm.onclick = async () => { try { const t = await (await fetch('sample-data/hostelA_electricity_bill_May-Jun2026.csv')).text(); st.billName = 'hostelA_electricity_bill_May-Jun2026.csv'; st.busy = ''; const sheets = (await window.Compute.call('aoa', { buffer: new TextEncoder().encode(t).buffer, name: 'sample.csv' })).sheets; setBill(tableFromSheets(sheets), 'hostelA_electricity_bill_May-Jun2026.csv'); } catch (e) { st.err = 'Could not load the sample bill: ' + e.message; } draw(); };
-    const x = $('#en-x'); if (x) x.onclick = exportCsv;
+    const sm = $('#en-sm'); if (sm) sm.onclick = async () => { try { const t = await (await fetch('sample-data/hostelA_electricity_bill_May-Jun2026.csv')).text(); const sheets = (await window.Compute.call('aoa', { buffer: new TextEncoder().encode(t).buffer, name: 'sample.csv' })).sheets; setBill(tableFromSheets(sheets), 'hostelA_electricity_bill_May-Jun2026.csv'); } catch (e) { st.err = 'Could not load the sample bill: ' + e.message; } draw(); };
+    bindOut();
   }
-  function mount(el) { scroller = el; el.innerHTML = '<div class="enw"></div>'; root = el.firstChild; draw(); }
+  function mount(el) { scroller = el; el.innerHTML = '<div class="enw"></div>'; root = el.firstChild; draw(); ensureDemo(); }
   function unmount() { root = scroller = null; }
-  return { pdfAoa, mount, unmount, analyze, readBill, tableFromSheets, tableFromText, toISO, st };
+  return { pdfAoa, mount, unmount, analyze, readBill, tableFromSheets, tableFromText, toISO, st, ensureDemo, monitorHtml, summaryCsv, dayCsv, result: () => st.res };
 })();
