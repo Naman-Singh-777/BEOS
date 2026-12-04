@@ -8,16 +8,14 @@ The app is plain HTML, CSS and JavaScript with no build step. The occupancy pipe
 
 ## What you can do
 
-- **Sign in as Admin, Security Guard or Student.** Each role has its own screens.
-- **Admin:** Overview, Wi-Fi, Savings, Alerts and Reports tabs. The Overview lists the hostels (only Hostel A, Agira Hall, has data; tapping it opens Savings). Overview, Wi-Fi, Alerts and Reports all read the latest Savings result.
-- **Savings tab (Hostel A only):** opens with sample results made from the synthetic Hostel A files. Upload the Wi-Fi occupancy file and the hostel's electricity bill (CSV, Excel or PDF, or type the units in; daily or monthly) to replace them. The report gives units used and wasted per day (or per month), rupees that could be saved, the baseline per room, waste by floor and by group of wired rooms, a closer look at one day, floor-by-floor occupancy maps, and a plain-language check that the bill follows occupancy.
-- **Wi-Fi tab (hostel rooms, Wi-Fi occupancy):**
-  - **Monitor** lists every room as Waste Detected, Under Observation or Clear. Each card shows a waste-odds gauge, device count, signal strength, the share of sightings on the room's access point, the rupees, kg of CO₂ and kWh being lost, and a breakdown of the Wi-Fi indicators behind the call. Mark a room resolved or notify its guard from the card.
-  - **Scenarios** replays four situations (class ends with the AC on, class ends with the AC off, AC stuck on, people coming and going) as Wi-Fi polls through the same engine.
-  - **Data** takes typed RSSI values or an Excel/CSV upload, shows per-room and per-window results, and sends them to the dashboard. It also holds the model controls.
-  - **Live** connects the built-in demo stream, an HTTP endpoint that is polled, or a WebSocket.
-- **Guard:** the alert queue with Acknowledge and Resolve (each alert shows the Wi-Fi evidence), plus Inspect Floor, Floor Map, View Routes and Report Issue.
-- **Student:** hostel list and the savings figures.
+Sign in with Google. The role menu then offers **Administrator** (only the three listed emails) or **Student** (everyone else). There is no Security Guard role.
+
+- **Student:** enters a room number once (for example 755). The server maps it to the electrical block (Floor 7, Block 7, rooms 749 to 756) and from then on the student sees only that block: **My Block**, electricity consumed, wasted, potential savings (₹10 a unit), daily wastage for a chosen day, monthly wastage for a chosen month, and a chart. Nothing else is reachable.
+- **Administrator:** Overview, Wi-Fi, Savings, Floors, Alerts and Reports.
+  - **Savings** (Hostel A only): upload the Wi-Fi occupancy file and the hostel's electricity bill; the page shows units used and wasted, rupees that could be saved, and every group of 8 wired rooms as a drop-down with its occupancy blocks and a used/wasted bar chart. **Publish to students** sends the block figures to the student dashboards.
+  - **Floors:** Inspect Floor, Report Issue, Routes & Floor Map, and the one-time floor map upload (below).
+  - **Alerts:** Acknowledge and Resolve.
+  - **Wi-Fi:** Monitor of every room. Live feeds are a future step that needs Wi-Fi API access from the hostel.
 
 ## Install it as an app
 
@@ -76,17 +74,9 @@ python tools/make_hostel_data.py Combined.xlsx out/   # synthetic Hostel A bill 
 
 `python/beos_pipeline.py` holds the same preprocessing and features as the JavaScript engine. `tests/compare_engines.py` checks that the two agree.
 
-## Live feed format
+## Live feed (future)
 
-HTTP mode polls your URL and adds `?since=<last timestamp>`. WebSocket mode listens for messages. Either can return one object or an array of objects with the same fields as the upload columns:
-
-```json
-[
-  { "Timestamp": "2026-03-02 09:00:30", "Room": "H-201", "MAC": "aa:bb:cc:00:00:01", "RSSI": -52, "AP": "AP-H-201", "HVAC": 1 }
-]
-```
-
-The server must allow cross-origin requests (CORS). If the site is served over HTTPS, the endpoint must be HTTPS too.
+A live Wi-Fi pipeline is not part of this release. It needs real-time Wi-Fi API access from the hostel network. `relay/server.js` is a starting point for that: it receives Wi-Fi rows (`POST /ingest`, header `x-api-key`) and serves them back (`GET /feed?since=`). Today the Savings tab works from uploaded files.
 
 ## How the savings are worked out
 
@@ -95,42 +85,69 @@ Hostel A has 8 floors of 58 rooms. Rooms are wired in groups of 8, so electricit
 1. The saved model (`models/model.json`, never retrained in the browser) scores each room's Wi-Fi windows as occupied or empty.
 2. Each room-day becomes the fraction of the day it was occupied, averaged over four parts of the day (morning, afternoon, evening, night).
 3. The bill is for the whole hostel: units billed ÷ 464 rooms is one room's share that day.
-4. The baseline is the highest share over the bill's days (per month for a monthly bill), capped at the rated maximum of a fully loaded room (2-ton AC, 20 L geyser, fan, exhaust fan, lights, chargers, 24 h). It is the most a room occupied all day can use.
-5. People present for a fraction of the day explain about baseline × that fraction. The share above it, times the rooms in the group, is the estimated waste. The AC state is not assumed; the estimate says only that the bill was higher than occupancy explains.
-6. A group is flagged when on at least 1 day in 4 the bill stayed 5% of the baseline above what occupancy explains. Flagged groups raise the Alerts.
-7. Waste × price per unit gives the rupees. The price comes from the bill's amount column when it has one (else ₹8.1) and can be overridden.
+4. One room can use at most **28 units a day** (all appliances, occupied all day). A block's maximum is 28 × its rooms. Because a real bill rarely reaches that, waste is measured against the busiest billed day (never above 28), so the page does not claim more waste than the bill can support.
+5. People present for a fraction of the day explain about baseline × that fraction. The share above it, times the rooms in the group, is the estimated waste. It is an estimate: the bill is for the whole hostel and each room is given an equal share.
+6. A group is flagged when on at least 1 day in 4 the bill stayed 5% of the baseline above what occupancy explains, and its waste per room is clearly above the typical flagged group. Flagged groups raise the Alerts.
+7. Waste × **₹10 a unit** gives the rupees. The price, the 464 rooms and the groups of 8 are fixed settings shown on the Savings page (view only).
 
 The bill reader finds the table and its header row in a CSV or Excel file, keeps any text above the table as bill details, and picks the date and units columns. A "from / to" pair is read as a billing period spread evenly over its days, and a meter-reading column is differenced into daily units. The columns and type can be changed on the page.
 
+## Run it
+
+Needs Node 20 or newer. There are no dependencies to install.
+
+```
+DEV_LOGIN=1 npm start        # local testing: http://localhost:8080 with a "sign in without Google" box
+npm test                     # server and savings-maths tests
+python3 tests/e2e_ui.py      # browser tests, desktop and phone (needs playwright)
+```
+
+The server (`server/server.js`) serves the site and the API from one origin, so cookies stay same-site. GitHub Pages cannot run it: host it somewhere that runs Node and has a disk that persists (Render, Railway, Fly.io, a VPS). Without the backend, sign-in does not work.
+
+| Setting | Meaning |
+| --- | --- |
+| `GOOGLE_CLIENT_ID` | OAuth web client ID from Google Cloud. Add the site's address as an authorized JavaScript origin. Required for Google sign-in. |
+| `ADMIN_EMAILS` | Optional comma-separated list that replaces the three built-in administrators. |
+| `DATA_DIR` | Where `db.json` and the floor map live. Put it on the persistent disk. |
+| `NODE_ENV=production` | Secure cookies, HSTS. Also turns the dev login off. |
+| `TRUST_PROXY=1` | When behind a proxy, so the client address and https are read from its headers. |
+| `PORT`, `HOST` | Listen address. |
+| `DEV_LOGIN=1` | Local only. Never set it in production. |
+
+### Rooms, roles and rules
+
+- **Room to block:** rooms are `FRR` (floor 1 to 8, room 01 to 58). Rooms 1 to 8 on a floor are Block 1, 9 to 16 Block 2, and so on; 57 and 58 form a block of 2. 755 is Floor 7, Block 7, rooms 749 to 756.
+- **Student:** the room is saved once (a second change gets a 409). The block is taken from the signed-in account on the server, never from the request, so changing a room or a URL shows nothing else. At most 4 accounts can claim one room. The first claim is not verified; to stop someone claiming another's room, pre-assign rooms to accounts.
+- **Administrator:** only the listed emails. Students are refused on every admin route.
+- **Floor map:** an administrator uploads it once (PNG, JPEG or WebP, 1 KB to 8 MB, checked by content, not file name). After that it is view-only with zoom: the server refuses a second upload, replace or delete (PUT, PATCH and DELETE get 405). Only administrators can fetch it. It survives refreshes and sign-ins because it is stored on the server disk.
+- **Sessions:** random id in an HttpOnly, SameSite=Strict cookie (Secure when served over https), 2 hours idle and 12 hours at most; a fresh id at every sign-in. Changing requests need an `X-Twinergy` header and a matching Origin. Sign-in is rate limited. There is a strict Content-Security-Policy and the usual security headers.
+- **Publishing:** the administrator's browser computes the Savings result and **Publish to students** sends each block's daily used, wasted and occupancy figures. The server checks and stores only those figures.
+- **Future sensors:** the publish format is per block per day (`[date, unitsUsed, unitsWasted, occupancy%]`), so real meter readings can replace the estimate later without changing the student screens.
+
 ## Hostel feed relay
 
-`relay/server.js` is a small dependency-free server that receives Wi-Fi rows (`POST /ingest`, header `x-api-key`) and serves them back (`GET /feed?since=`) for the Wi-Fi tab's Live panel. Deploy it anywhere that runs Node, and use HTTPS if the site is served over HTTPS.
-
-## Run locally
-
-```
-python3 -m http.server 8000
-```
-
-Then open http://localhost:8000. Opening `index.html` directly also works, but the background worker is replaced by the main thread.
+`relay/server.js` is a small dependency-free server for the future live feed, see above.
 
 ## Layout
 
 ```
 index.html        app shell
+server/server.js  backend: sign-in, roles, room to block, publishing, floor map
 manifest.webmanifest, sw.js   install and offline support
 css/app.css       styles, light and dark
+js/api.js         calls to the backend
+js/app.js         sign-in flow, sheets, tab handling
+js/student.js     student dashboard
+js/floors.js      admin Floors tab (inspect, report, routes, floor map)
 js/engine.js      pipeline and features
 js/model.js       gradient-boosted trees: predict, train, cross-validate
 js/worker.js      runs parsing, scoring and training off the main thread
-js/live.js        hostel Wi-Fi feeds: demo, HTTP and WebSocket
 js/energy.js      Savings tab: bill reader (CSV, Excel, PDF, typed), unit mapping and charts
-sample-data/      sample bill and the precomputed sample results shown before an upload (the 24 MB sample Wi-Fi file is generated with tools/)
-vendor/pdfjs/     PDF reader, loaded only when a PDF bill is chosen
 js/views.js       screens
-js/wifi.js        Wi-Fi tab (hostel rooms): monitor and scenarios
-js/sim.js         data upload, model controls and live feed panels
-relay/            small server that passes hostel Wi-Fi rows to the app
+js/wifi.js        Wi-Fi tab (hostel rooms): monitor
+sample-data/      sample bill and the precomputed sample results
+vendor/pdfjs/     PDF reader, loaded only when a PDF bill is chosen
+relay/            starting point for a future live feed
 python/           reference pipeline, training and prediction scripts
-tests/            synthetic data generator and parity checks
+tests/            server, savings and browser tests, plus parity checks
 ```
