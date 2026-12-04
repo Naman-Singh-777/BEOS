@@ -22,6 +22,12 @@ for floor in range(1, 9):
     for n in range(1, 59):
         for _ in range(2):
             f, l = next(it); rows.append([f"{f} {l}", email(f, l), floor * 100 + n, ""])
+# Test allocations: in each of these rooms the second student is replaced by an administrator, so every kind of reminder can be checked with a real inbox.
+#   334  empty room in a repeat offender block (F3-B5)    224  room in use in a watch block (F2-B3)    108  room in a normal block (F1-B1)
+# tests/notify.test.js checks these still fit the sample data. Administrators may use any email domain.
+ADMIN_ROWS = {334: ("Akansal", "akansal_be23@thapar.edu"), 108: ("Naman Singh", "nsingh1_be23@thapar.edu"), 224: ("Ananya Singh", "ananyasingh1852004@gmail.com")}
+for room, (nm, em) in ADMIN_ROWS.items():
+    idx = [i for i, r in enumerate(rows) if r[2] == room][1]; rows[idx] = [nm, em, room, ""]
 with open(out, "w", newline="") as fh:
     w = csv.writer(fh); w.writerow(["name", "email", "room", "password_hash"]); w.writerows(rows)
 print(len(rows), "students,", len(rows) // 2, "rooms ->", os.path.normpath(out))

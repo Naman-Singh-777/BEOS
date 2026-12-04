@@ -1,0 +1,18 @@
+name: Reminder emails
+on:
+  schedule:
+    - cron: '30 3 * * *'    # 09:00 India time
+    - cron: '30 8 * * *'    # 14:00 India time
+    - cron: '30 13 * * *'   # 19:00 India time
+  workflow_dispatch:
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    env:
+      NOTIFY_TOKEN: ${{ secrets.NOTIFY_TOKEN }}
+    steps:
+      - name: Ask the server to send what is due
+        if: env.NOTIFY_TOKEN != ''
+        run: |
+          curl -fsS -X POST https://twinergy-naman-c4fe.vercel.app/api/notify/tick \
+            -H "Authorization: Bearer $NOTIFY_TOKEN" -H "X-Twinergy: 1"

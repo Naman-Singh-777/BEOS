@@ -16,6 +16,7 @@ window.Api = (function () {
     logout: () => call('POST', '/api/auth/logout'), role: role => call('POST', '/api/role', { role }), room: room => call('POST', '/api/student/room', { room }),
     block: () => call('GET', '/api/student/block'),
     publish: results => call('POST', '/api/admin/publish', { results }), published: () => call('GET', '/api/admin/publish'),
+    notify: email => call('GET', '/api/admin/notify' + (email ? '?email=' + encodeURIComponent(email) : '')), notifyRun: (slot, force) => call('POST', '/api/admin/notify/run', { slot, force: !!force }),
     issues: () => call('GET', '/api/admin/issues'), report: (room, note) => call('POST', '/api/admin/issues', { room, note }),
     mapStatus: () => call('GET', '/api/admin/floormap/status'), mapUpload: file => call('POST', '/api/admin/floormap', undefined, file),
     async mapUrl() { const r = await call('GET', '/api/admin/floormap', undefined, false); if (!r.ok) throw new Error('The floor map could not be loaded.'); return URL.createObjectURL(await r.blob()); },

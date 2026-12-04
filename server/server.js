@@ -7,9 +7,11 @@
  *   ALLOWED_ORIGINS    optional comma list of extra site addresses allowed to call the API (a front end that proxies /api here)
  *   NODE_ENV=production turns on Secure cookies and disables the dev login
  *   DEV_LOGIN=1        local testing only: lets you sign in without Google (ignored in production)
+ *   Reminder emails: RESEND_API_KEY, MAIL_FROM, MAIL_ALLOWLIST, NOTIFY_TOKEN, NOTIFY_AUTO (see server/notify.js)
  */
 'use strict';
 const http = require('node:http'), fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
+const { createNotifier } = require('./notify.js');
 
 const ROOT = path.join(__dirname, '..');
 const DEFAULT_ADMINS = ['nsingh1_be23@thapar.edu', 'akansal_be23@thapar.edu', 'ananyasingh1852004@gmail.com'];
@@ -58,13 +60,14 @@ function parseCsv(text) {                                                       
   }
   row.push(f); if (row.some(x => x.trim())) rows.push(row); return rows;
 }
-/** email -> { name, room, hash }. Bad rows (wrong domain, bad room, duplicate email) are skipped and counted, never trusted. */
-function loadRoster(src) {
+/** email -> { name, room, hash }. Bad rows (wrong domain, bad room, duplicate email) are skipped and counted, never trusted.
+ *  Administrators may sit in the roster with any email domain; everyone else needs @thapar.edu. */
+function loadRoster(src, admins = []) {
   const map = new Map(), skipped = [];
   const rows = Array.isArray(src) ? src : (() => { const r = parseCsv(String(src || '').replace(/^﻿/, '')); const h = (r.shift() || []).map(x => x.trim().toLowerCase()); return r.map(c => Object.fromEntries(h.map((k, i) => [k, (c[i] || '').trim()]))); })();
   for (const r of rows) {
     const email = norm(r.email), blk = blockOf(r.room);
-    if (emailDomain(email) !== DOMAIN || !blk || map.has(email)) { skipped.push(email || '(blank)'); continue; }
+    if ((emailDomain(email) !== DOMAIN && !admins.includes(email)) || !blk || map.has(email)) { skipped.push(email || '(blank)'); continue; }
     map.set(email, { name: String(r.name || email.split('@')[0]).slice(0, 80), room: blk.room, hash: r.password_hash || '' });
   }
   return { map, skipped };
@@ -96,16 +99,18 @@ function createApp(opts = {}) {
   };
   fs.mkdirSync(cfg.dataDir, { recursive: true });
   const dbFile = path.join(cfg.dataDir, 'db.json');
-  let db = { users: {}, sessions: {}, published: null, issues: [], floormap: null };
+  let db = { users: {}, sessions: {}, published: null, issues: [], floormap: null, mailLog: {} };
   try { db = Object.assign(db, JSON.parse(fs.readFileSync(dbFile, 'utf8'))); } catch (e) { /* first run */ }
   function save() { const tmp = dbFile + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(db)); fs.renameSync(tmp, dbFile); }
   const isAdmin = email => cfg.admins.includes(norm(email));
   let roster = { map: new Map(), skipped: [] };
-  try { roster = loadRoster(opts.roster || fs.readFileSync(cfg.rosterFile, 'utf8')); } catch (e) { console.error('Roster not loaded (' + e.message + '): only administrators can sign in.'); }
+  try { roster = loadRoster(opts.roster || fs.readFileSync(cfg.rosterFile, 'utf8'), cfg.admins); } catch (e) { console.error('Roster not loaded (' + e.message + '): only administrators can sign in.'); }
   if (roster.skipped.length) console.error(`Roster: ${roster.skipped.length} row(s) skipped (wrong domain, bad room or duplicate email).`);
   const passwordLogin = [...roster.map.values()].some(r => r.hash);
   /** Who may use the site: the administrators, and students whose official @thapar.edu address is on the room allocation list. */
   const eligible = email => isAdmin(email) || (emailDomain(norm(email)) === DOMAIN && roster.map.has(norm(email)));
+  const notifier = createNotifier({ db: () => db, save, roster: () => roster, blockOf, admins: cfg.admins, env: opts.env || env, sendMail: opts.sendMail, now: opts.now, allowlist: opts.mailAllowlist, pauseMs: opts.mailPauseMs });
+  const tickToken = opts.notifyToken !== undefined ? opts.notifyToken : env.NOTIFY_TOKEN || '';
 
   /* ---------- helpers ---------- */
   class HttpErr extends Error { constructor(code, msg, extra) { super(msg); this.code = code; this.extra = extra; } }
@@ -192,10 +197,18 @@ function createApp(opts = {}) {
       if (!b || !Number.isInteger(b.f) || !Number.isInteger(b.b) || b.f < 1 || b.f > FLOORS || b.b < 1 || b.b > BLOCKS) bad('block id');
       const k = b.f + '-' + b.b; if (seen.has(k)) bad('duplicate block'); seen.add(k);
       if (!Array.isArray(b.days) || b.days.length > 400) bad('days');
-      const cat = ['repeat', 'average', 'good'].includes(b.c) ? b.c : null, od = Number.isInteger(b.od) && b.od >= 0 && b.od <= 400 ? b.od : 0;
-      return { f: b.f, b: b.b, c: cat, od, days: b.days.map(d => { if (!Array.isArray(d) || !isDate(d[0]) || !num(d[1], 0, 1e6) || !num(d[2], 0, 1e6) || !num(d[3], 0, 100)) bad('day row'); return [d[0], +d[1].toFixed(2), +d[2].toFixed(2), Math.round(d[3])]; }) };
+      const cat = ['repeat', 'watch', 'normal'].includes(b.c) ? b.c : null, od = Number.isInteger(b.od) && b.od >= 0 && b.od <= 400 ? b.od : 0;
+      const fd = Array.isArray(b.fd) ? b.fd.filter(isDate).slice(0, 62) : [], u = num(b.u, 0, 1e5) ? +b.u.toFixed(1) : 0, cap = num(b.cap, 0, 1e5) ? +b.cap.toFixed(1) : 0;
+      return { f: b.f, b: b.b, c: cat, od, ks: b.ks === true, fd, u, cap, days: b.days.map(d => { if (!Array.isArray(d) || !isDate(d[0]) || !num(d[1], 0, 1e6) || !num(d[2], 0, 1e6) || !num(d[3], 0, 100)) bad('day row'); return [d[0], +d[1].toFixed(2), +d[2].toFixed(2), Math.round(d[3])]; }) };
     });
-    return { hostel: String(p.hostel || 'Agira Hall').slice(0, 60), gran: p.gran, rate: p.rate, baselineDay: p.baselineDay, from: p.from, to: p.to, demo: !!p.demo, blocks };
+    const out = { hostel: String(p.hostel || 'Agira Hall').slice(0, 60), gran: p.gran, rate: p.rate, baselineDay: p.baselineDay, from: p.from, to: p.to, demo: !!p.demo, blocks };
+    if (p.win && isDate(p.win.from) && isDate(p.win.to) && Number.isInteger(p.win.days) && p.win.days > 0 && p.win.days <= 366) out.win = { from: p.win.from, to: p.win.to, days: p.win.days };
+    if (Array.isArray(p.fault)) out.fault = p.fault.filter(isDate).slice(0, 62);
+    if (p.occ && isDate(p.occ.date) && p.occ.rooms && typeof p.occ.rooms === 'object') {                     // how occupied each room was on the latest day, kept for the reminders only
+      const rooms = {}; for (const [k, v] of Object.entries(p.occ.rooms)) { if (blockOf(k) && num(v, 0, 100)) rooms[k] = Math.round(v); }
+      out.occ = { date: p.occ.date, rooms };
+    }
+    return out;
   }
   function sniff(b) {
     if (b.length > 8 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return ['image/png', 'png'];
@@ -258,7 +271,7 @@ function createApp(opts = {}) {
       only('GET'); const s = needStudent(req); if (!s.user.room) throw new HttpErr(409, 'Enter your room number first.');
       const blk = blockOf(s.user.room), pub = db.published;                                   // the block always comes from the session, never from the request
       const out = { block: { id: blk.id, floor: blk.floor, index: blk.idx, rooms: blk.rooms, nRooms: blk.nRooms }, published: !!pub };
-      if (pub) { const e = pub.blocks.find(x => x.f === blk.floor && x.b === blk.idx); Object.assign(out, { meta: { hostel: pub.hostel, gran: pub.gran, rate: pub.rate, baselineDay: pub.baselineDay, from: pub.from, to: pub.to, demo: pub.demo, publishedAt: pub.publishedAt }, days: e ? e.days : [], cat: e ? e.c || null : null, offDays: e ? e.od || 0 : 0 }); }
+      if (pub) { const e = pub.blocks.find(x => x.f === blk.floor && x.b === blk.idx); Object.assign(out, { meta: { hostel: pub.hostel, gran: pub.gran, rate: pub.rate, baselineDay: pub.baselineDay, from: pub.from, to: pub.to, demo: pub.demo, publishedAt: pub.publishedAt }, days: e ? e.days : [], cat: e ? e.c || null : null, offDays: e ? e.od || 0 : 0, streak: !!(e && e.ks), winDays: pub.win ? pub.win.days : 30 }); }
       return send(req, res, 200, out);
     }
     if (p === '/api/admin/publish') {
@@ -296,6 +309,26 @@ function createApp(opts = {}) {
       db.floormap = { file, mime: kind[0], size: buf.length, at: Date.now(), by: s.user.email }; save();
       return send(req, res, 201, { ok: true, size: buf.length, at: db.floormap.at });
     }
+    if (p === '/api/admin/notify') {
+      needAdmin(req); only('GET'); return send(req, res, 200, notifier.status(url.searchParams.get('email')));
+    }
+    if (p === '/api/admin/notify/run') {
+      const s = needAdmin(req); only('POST'); const b = await readJson(req); limit('notify:' + s.user.email, 12, 3600e3, 'Too many reminder runs. Try again later.');
+      const slots = b.slot === 'due' || b.slot == null ? undefined : Number.isInteger(b.slot) && b.slot >= 0 && b.slot <= 2 ? [b.slot] : null;
+      if (slots === null) throw new HttpErr(400, 'slot must be 0, 1, 2 or "due".');
+      if (!db.published) throw new HttpErr(409, 'Publish the results first.');
+      notifier.run({ slots, force: b.force === true }).catch(e => console.error('reminders:', e && e.message));
+      return send(req, res, 202, { started: true });
+    }
+    if (p === '/api/notify/tick') {                                                         // for a scheduler: Authorization: Bearer <NOTIFY_TOKEN>
+      only('POST'); if (!tickToken || tickToken.length < 16) throw new HttpErr(404, 'Not found.');
+      limit('tick:' + ipOf(req), 30, 3600e3, 'Too many requests.');
+      const given = Buffer.from(sha(String(req.headers.authorization || '').replace(/^Bearer\s+/i, ''))), want = Buffer.from(sha(tickToken));
+      if (!crypto.timingSafeEqual(given, want)) throw new HttpErr(401, 'Not allowed.');
+      if (!db.published) return send(req, res, 200, { slots: [], note: 'Nothing published yet.' });
+      const slots = notifier.dueSlots(); notifier.run({}).catch(e => console.error('reminders:', e && e.message));
+      return send(req, res, 202, { started: slots.length > 0, slots });
+    }
     throw new HttpErr(404, 'Not found.');
   }
 
@@ -327,11 +360,12 @@ function createApp(opts = {}) {
     }
   });
   server.requestTimeout = 30e3; server.headersTimeout = 10e3; server.maxHeadersCount = 50;
-  return { server, cfg, db: () => db, save, roster: roster.map };
+  return { server, cfg, db: () => db, save, roster: roster.map, notify: notifier };
 }
 
-module.exports = { createApp, blockOf, DEFAULT_ADMINS, hashPassword, loadRoster };
+module.exports = { createApp, blockOf, DEFAULT_ADMINS, hashPassword, loadRoster, parseCsv };
 if (require.main === module) {
   const app = createApp(), port = +process.env.PORT || 8080;
+  if (process.env.NOTIFY_AUTO === '1') setInterval(() => app.notify.tick().catch(e => console.error('reminders:', e && e.message)), 60e3).unref();
   app.server.listen(port, process.env.HOST || '0.0.0.0', () => console.log(`Twinergy on http://localhost:${port}` + (app.cfg.clientId ? '' : ' (GOOGLE_CLIENT_ID not set: Google sign-in is off)') + (app.cfg.devLogin ? ' [DEV LOGIN ON]' : '')));
 }
