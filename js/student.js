@@ -20,9 +20,9 @@ window.Student = (function () {
   }
 
   const CATS = {
-    repeat: { cls: 'r', icon: 'triangle-alert', t: 'Repeat offender', d: n => `Your block kept electricity running that your rooms' occupancy does not explain, on ${n} days. Switch off lights, fans and chargers when you leave the room.` },
-    average: { cls: 'a', icon: 'activity', t: 'Averager', d: () => 'Your block is close to the hostel average. A little more switching off would move it into the outstanding group.' },
-    good: { cls: 'g', icon: 'leaf', t: 'Outstanding hosteler', d: () => 'Your block wasted less than the hostel average. Thank you, keep it up.' },
+    repeat: { cls: 'r', icon: 'triangle-alert', t: 'Repeat offender', d: (n, w) => `Your block used more electricity per room than the typical block on ${n} of the last ${w} days. Please switch off lights and ACs when you leave the room.` },
+    watch: { cls: 'a', icon: 'eye', t: 'Watch', d: (n, w) => `Your block used more electricity per room than the typical block on ${n} of the last ${w} days. Switching off lights and ACs when you leave the room will bring it back to normal.` },
+    normal: { cls: 'g', icon: 'leaf', t: 'Normal', d: () => 'Your block is using about what a typical block uses. Keep it up.' },
   };
   function html(d) {
     const b = d.block, head = `<div class="card glass stu-head"><div class="kh">${I('building-2', 18)}<span>My block</span></div><h2>Floor ${b.floor} · Block ${b.index}</h2><p class="d">Rooms ${esc(b.rooms)} are wired to the same electricity supply. Your room is ${esc(d.room || '')}.</p></div>`;
@@ -33,18 +33,18 @@ window.Student = (function () {
     if (!days.some(x => x[0] === st.day)) st.day = days.reduce((a, x) => (x[2] > a[2] ? x : a), days[0])[0];
     if (!months.includes(st.month)) st.month = months[months.length - 1];
     const dd = days.find(x => x[0] === st.day), mm = days.filter(x => x[0].startsWith(st.month)), mw = sum(mm, 2), max = C.BASELINE_UNITS * b.nRooms;
-    return `${head}${m.demo ? `<div class="note demo-note">${I('flask-conical', 15)}<span>These are <b>sample results</b> made from synthetic data, not real meter readings.</span></div>` : ''}
+    return `${head}
       <div class="kpis">
         ${kp('t', 'zap', nf(used), 'Electricity consumed', `units by your block, ${dm(m.from)} to ${dm(m.to)}`)}
         ${kp('r', 'triangle-alert', nf(waste), 'Electricity wasted', `units, ${nf(used ? 100 * waste / used : 0, 1)}% of what your block used`)}
         ${kp('g', 'indian-rupee', '₹' + nf(waste * rate), 'Potential savings', `${nf(waste)} units × ₹${nf(rate, 2)} if none had been wasted`)}
       </div>
-      ${d.cat && CATS[d.cat] ? `<div class="card glass catcard ${CATS[d.cat].cls}"><h3>${I(CATS[d.cat].icon, 19)}${CATS[d.cat].t}</h3><p class="d" style="margin:0">${CATS[d.cat].d(d.offDays)}</p></div>` : ''}
+      ${d.cat && CATS[d.cat] ? `<div class="card glass catcard ${CATS[d.cat].cls}"><h3>${I(CATS[d.cat].icon, 19)}${CATS[d.cat].t}</h3><p class="d" style="margin:0">${CATS[d.cat].d(d.offDays, d.winDays || 30)}</p></div>` : ''}
       <div class="card glass"><h3>${I('calendar-days', 19)}Daily wastage</h3><select class="field" id="stu-day" style="max-width:220px" aria-label="Day">${days.map(x => `<option value="${x[0]}" ${x[0] === st.day ? 'selected' : ''}>${x[0]}</option>`).join('')}</select>
         <div class="big2"><b>${nf(dd[2], 1)}</b><span>units wasted on ${dm(dd[0])}</span></div><p class="note">Used ${nf(dd[1], 1)} units that day · rooms occupied about ${dd[3]}% of the time · ₹${nf(dd[2] * rate)} wasted.</p></div>
-      <div class="card glass"><h3>${I('chart-column', 19)}Monthly wastage</h3><select class="field" id="stu-mon" style="max-width:220px" aria-label="Month">${months.map(k => `<option value="${k}" ${k === st.month ? 'selected' : ''}>${monLabel(k)}</option>`).join('')}</select>
+      <div class="card glass"><h3>${I('chart-column', 19)}Wastage</h3><select class="field" id="stu-mon" style="max-width:220px" aria-label="Month">${months.map(k => `<option value="${k}" ${k === st.month ? 'selected' : ''}>${monLabel(k)}</option>`).join('')}</select>
         <div class="big2"><b>${nf(mw, 1)}</b><span>units wasted in ${monLabel(st.month)}</span></div><p class="note">Your block used ${nf(sum(mm, 1))} units in ${monLabel(st.month)} (${mm.length} day${mm.length === 1 ? '' : 's'}). That wasted electricity cost about ₹${nf(mw * rate)}.</p></div>
-      <div class="card glass full"><h3>${I('chart-column', 19)}Your block, day by day</h3><p class="d">Units used by your block each day. The red part is the estimated waste.</p>${chart(days)}<div class="lgd"><span><i class="b1"></i>Units used</span><span><i class="b2"></i>Estimated waste</span></div></div>`;
+      <div class="card glass full"><h3>${I('chart-column', 19)}Your block, day by day</h3><p class="d">Units used by your block each day. The red part is the waste.</p>${chart(days)}<div class="lgd"><span><i class="b1"></i>Units used</span><span><i class="b2"></i>Waste</span></div></div>`;
   }
   return { html, setDay: v => { st.day = v; }, setMonth: v => { st.month = v; } };
 })();

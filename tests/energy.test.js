@@ -17,34 +17,34 @@ test('waste never negative and never above what the block used', () => { for (co
 test('more empty time never means less waste', () => { const a = own(run([1, 1, 1, 0], 4000)).waste, b = own(run([1, 0, 0, 0], 4000)).waste; assert.ok(b >= a); });
 test('baseline is capped at 28 units a room a day', () => { const r = run([1, 0, 0, 0], 464 * 40); assert.ok(r.baselineDay <= 28 + 1e-9); });
 
-/* ---------- behaviour categories ---------- */
-const demo = () => E.classify(JSON.parse(require('fs').readFileSync(path.join(__dirname, '..', 'sample-data', 'demo-hostelA.json'), 'utf8')));
-test('every block with data lands in exactly one category and the counts add up', () => {
-  const r = demo(), withData = r.entries.filter(e => e.days);
-  assert.ok(withData.every(e => ['repeat', 'average', 'good'].includes(e.cat)));
-  assert.equal(r.cat.counts.repeat + r.cat.counts.average + r.cat.counts.good, withData.reduce((s, e) => s + e.nBlocks, 0));
-  assert.ok(r.cat.counts.repeat > 0 && r.cat.counts.average > 0 && r.cat.counts.good > 0, JSON.stringify(r.cat.counts));
+/* ---------- behaviour labels (from the block bill) ---------- */
+J('offenders.js');
+const O = window.Offenders, fs = require('fs'), data = f => fs.readFileSync(path.join(__dirname, '..', 'sample-data', f), 'utf8');
+const withOff = () => { const r = JSON.parse(data('demo-hostelA.json')); r.off = E.slim(O.detect(O.parseCsv(data('hostelA_May2026_block_bill_detail.csv')), { log: null })); return E.classify(r); };
+const demo = () => E.classify(JSON.parse(data('demo-hostelA.json')));
+test('labels from the block bill land on every block: Normal 33, Watch 24, Repeat offender 7', () => {
+  const r = withOff(), key = e => `F${e.floor}-B${e.blocks[0]}`;
+  assert.deepEqual(r.cat.counts, { repeat: 7, watch: 24, normal: 33 });
+  r.entries.forEach(e => { assert.equal(e.blocks.length, 1); assert.equal(e.cat, r.off.byUnit[key(e)].key, key(e)); assert.equal(e.offDays, r.off.byUnit[key(e)].flags_in_window); });
+  assert.equal(r.entries.find(e => key(e) === 'F3-B5').cat, 'repeat'); assert.equal(r.entries.find(e => key(e) === 'F1-B8').cat, 'watch');
 });
-test('step 1 compares with the hostel average, step 2 needs 7+ high days', () => {
-  const r = demo(), M = r.cat.avgExcess, K = E.CAT; assert.ok(M > 0);
-  r.entries.filter(e => e.days).forEach(e => {
-    const high = Object.values(e.e).filter(v => v >= K.OFFENCE_FRAC).length, near = e.waste / (e.nRooms * e.days) >= K.NEAR_AVG * M;
-    assert.equal(e.cat, !near ? 'good' : high >= K.OFFENCE_DAYS ? 'repeat' : 'average', e.label);
-    assert.equal(e.offDays, high);
-  });
-  assert.deepEqual([E.CAT.NEAR_AVG, E.CAT.OFFENCE_DAYS], [0.9, 7]);
+test('a group of several blocks takes the most serious label among them', () => {
+  const byUnit = { 'F2-B1': { key: 'normal', flags_in_window: 1 }, 'F2-B2': { key: 'repeat', flags_in_window: 6 }, 'F2-B3': { key: 'watch', flags_in_window: 3 } };
+  const r = E.classify({ entries: [{ floor: 2, blocks: [1, 2, 3] }, { floor: 2, blocks: [1] }, { floor: 2, blocks: [9] }], off: { summary: { 'Repeat offender': 1, Watch: 1, Normal: 1, total: 3 }, byUnit } });
+  assert.deepEqual(r.entries.map(e => e.cat), ['repeat', 'normal', null]); assert.equal(r.entries[0].offDays, 6);
 });
-test('no waste anywhere means everyone is outstanding, not average', () => {
-  const r = E.classify({ entries: [{ days: 5, waste: 0, nRooms: 8, nBlocks: 1, e: { a: 0 } }, { days: 5, waste: 0, nRooms: 8, nBlocks: 1, e: {} }], rate: 10 });
-  assert.deepEqual(r.entries.map(e => e.cat), ['good', 'good']);
+test('without a block bill nothing is labelled', () => {
+  const r = demo(); r.entries.forEach(e => assert.equal(e.cat, null)); assert.deepEqual(r.cat.counts, { repeat: 0, watch: 0, normal: 0 });
 });
-test('a block just under the average is good, just at 90% of it is not', () => {
-  const mk = (waste, off) => ({ days: 10, waste, nRooms: 8, nBlocks: 1, e: Object.fromEntries(Array.from({ length: off }, (_, i) => ['d' + i, 0.5])) });
-  const r = E.classify({ entries: [mk(80, 0), mk(80, 0), mk(72, 0), mk(71, 0), mk(200, 7), mk(200, 6)], rate: 10 });
-  const M = r.cat.avgExcess; assert.ok(M > 0);
-  const near = r.entries.map(e => e.waste / 80 >= 0.9 * (r.entries.reduce((s, x) => s + x.waste, 0) / r.entries.length / 80));
-  assert.deepEqual(r.entries.map(e => e.cat), r.entries.map((e, i) => (!near[i] ? 'good' : e.offDays >= 7 ? 'repeat' : 'average')));
-  assert.equal(r.entries[4].cat, 'repeat'); assert.equal(r.entries[5].cat, 'average'); assert.equal(r.entries[3].cat, 'good');
+test('the published result carries the label, flag dates, streak, average use and block maximum', () => {
+  const r = withOff(), p = E.pubData(r), b = (f, k) => p.blocks.find(x => x.f === f && x.b === k);
+  assert.equal(p.blocks.length, 64);
+  const x = b(3, 5); assert.equal(x.c, 'repeat'); assert.equal(x.od, 7); assert.equal(x.ks, true); assert.deepEqual(x.fd.map(d => +d.slice(8)), [4, 8, 9, 10, 13, 25, 28]);
+  assert.equal(x.cap, 28 * 8); assert.equal(b(1, 8).cap, 28 * 2);
+  assert.ok(x.u > 0 && x.u < x.cap, String(x.u)); assert.equal(x.u, +r.off.byUnit['F3-B5'].avg_units_per_day.toFixed(1));
+  assert.deepEqual(p.win, { from: '2026-05-02', to: '2026-05-31', days: 30 }); assert.deepEqual(p.fault, []);
+  assert.equal(p.occ.date, r.cols.to); assert.ok(Object.keys(p.occ.rooms).length > 400); Object.values(p.occ.rooms).forEach(v => assert.ok(v >= 0 && v <= 100));
+  assert.equal(E.pubData(demo()).win, undefined, 'no block bill, no labels');
 });
 test('room breakdown: billed shares add up and waste goes to the emptiest rooms', () => {
   const r = demo(), e = r.entries.find(x => x.own && x.nRooms === 8 && r.rooms.filter(q => q.floor === x.floor && q.block === x.blocks[0]).length === 8);

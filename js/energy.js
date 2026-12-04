@@ -3,7 +3,7 @@
 window.Energy = (function () {
   const S = window.Store, C = window.CFG, I = window.icon, V = window.V;
   const esc = V.esc;
-  const st = { wifi: null, wifiName: '', bill: null, billName: '', pick: {}, res: null, busy: '', err: '', paste: '', pasteOpen: false, day: '', mapFloor: 1, pub: { busy: false, msg: '', err: '' } };
+  const st = { rem: null, remEmail: '', remBusy: false, blk: null, blkName: '', off: null, cap: null, wifi: null, wifiName: '', bill: null, billName: '', pick: {}, res: null, busy: '', err: '', paste: '', pasteOpen: false, day: '', mapFloor: 1, pub: { busy: false, msg: '', err: '' } };
   let root = null, scroller = null;
 
   /* ---------- value parsing ---------- */
@@ -152,7 +152,7 @@ window.Energy = (function () {
   /** Maps the hostel's bill onto blocks of electrically connected rooms (8 per block, 58 rooms a floor => 7 blocks of 8 and one of 2).
    *  Only the sampled rooms have Wi-Fi data, so a block uses its own sampled rooms when it has any and the floor's sampled rooms otherwise.
    *  Per day: share = units billed / rooms; baseline B = highest share, the most a room used all day can draw (never above the rated max).
-   *  People present for a fraction o of the day can explain about B x o units per room; whatever the share is above that is the estimated waste. */
+   *  People present for a fraction o of the day can explain about B x o units per room; whatever the share is above that is counted as waste. */
   function analyze(res, bill, o) {
     const wm = res.summary.windowMin, per = o.perFloor || 58, bs = o.blockSize || 8, nFl = o.floors || 8, N = o.N > 0 ? o.N : per * nFl;
     const pc = new Map();                                                  // day -> room -> [[occ, n] x 4 periods]
@@ -219,35 +219,34 @@ window.Energy = (function () {
     });
   }
 
-  /* ---------- behaviour categories ----------
-   * The bill is split equally, so two blocks are told apart by how much of their share the rooms being occupied can NOT explain (the "excess").
-   * Step 1: is the block's average excess per room per day very near (>= NEAR_AVG x) or above the hostel average, or below it?
-   * Step 2: below -> Outstanding. Near/above -> Repeat offender if on at least OFFENCE_DAYS days the excess reached OFFENCE_FRAC of the room baseline, else Averager. */
-  const CAT = { NEAR_AVG: 0.9, OFFENCE_FRAC: 0.25, OFFENCE_DAYS: 7 };
+  /* ---------- behaviour labels ----------
+   * They come from js/offenders.js, which reads the block-level bill. A block is flagged on a day when its units per room are more than
+   * 1.2 times the median block's that day. The flags in the last 30 days give Normal (0 to 2), Watch (3 or 4) or Repeat offender (5 or more). */
   const CATS = {
     repeat: { name: 'Repeat offenders', one: 'Repeat offender', cls: 'r', icon: 'triangle-alert' },
-    average: { name: 'Averagers', one: 'Averager', cls: 'a', icon: 'activity' },
-    good: { name: 'Good / outstanding hostelers', one: 'Outstanding', cls: 'g', icon: 'leaf' },
+    watch: { name: 'Watch', one: 'Watch', cls: 'a', icon: 'eye' },
+    normal: { name: 'Normal', one: 'Normal', cls: 'g', icon: 'leaf' },
   };
+  const RANK = { normal: 0, watch: 1, repeat: 2 }, blockKey = (f, b) => `F${f}-B${b}`;
+  /** the detector's result without the duplicate list, so it stays small inside a saved result */
+  const slim = o => ({ unit: o.unit, config: o.config, window: o.window, summary: o.summary, fault_dates: o.fault_dates, max_flagged_share: o.max_flagged_share, byUnit: o.byUnit });
+  /** Put the labels onto the Wi-Fi groups. A group that holds several blocks takes the most serious label among them. */
   function classify(r) {
-    let W = 0, R = 0; r.entries.forEach(e => { if (e.days) { W += e.waste; R += e.nRooms * e.days; } });
-    const M = R ? W / R : 0, counts = { repeat: 0, average: 0, good: 0 };
+    const off = r.off, counts = off ? { repeat: off.summary['Repeat offender'], watch: off.summary.Watch, normal: off.summary.Normal } : { repeat: 0, watch: 0, normal: 0 };
     r.entries.forEach(e => {
-      if (!e.days) { e.cat = null; return; }
-      e.avgExcess = e.waste / (e.nRooms * e.days);
-      e.offDays = Object.keys(e.e).filter(d => e.e[d] >= CAT.OFFENCE_FRAC).length;
-      e.cat = !(M > 0 && e.avgExcess >= CAT.NEAR_AVG * M) ? 'good' : e.offDays >= CAT.OFFENCE_DAYS ? 'repeat' : 'average';
-      counts[e.cat] += e.nBlocks;
+      const rows = off ? e.blocks.map(b => off.byUnit[blockKey(e.floor, b)]).filter(Boolean) : [];
+      if (!rows.length) { e.cat = null; e.offDays = 0; return; }
+      e.cat = rows.reduce((a, x) => (RANK[x.key] > RANK[a] ? x.key : a), 'normal'); e.offDays = Math.max(...rows.map(x => x.flags_in_window));
     });
-    r.cat = Object.assign({ avgExcess: M, counts }, CAT);
+    r.cat = { counts, total: off ? off.summary.total : 0 };
     return r;
   }
-  /** Why the block got its category, in plain words. */
+  /** Why the block has its label, in plain words. */
   function catWhy(r, e) {
-    const M = r.cat.avgExcess, pct = M ? Math.round(100 * e.avgExcess / M) : 0, ex = nf(e.avgExcess, 1), av = nf(M, 1);
-    if (e.cat === 'good') return `Wasted about ${ex} units per room a day against a hostel average of ${av} (${pct}% of average), so it sits below the average.`;
-    if (e.cat === 'average') return `Wasted about ${ex} units per room a day against a hostel average of ${av} (${pct}%), close to the average, with only ${e.offDays} day${e.offDays === 1 ? '' : 's'} when the unexplained draw reached ${nf(100 * CAT.OFFENCE_FRAC)}% of the room baseline.`;
-    return `Wasted about ${ex} units per room a day against a hostel average of ${av} (${pct}%), and on ${e.offDays} days the unexplained draw reached ${nf(100 * CAT.OFFENCE_FRAC)}% of the room baseline (${CAT.OFFENCE_DAYS} or more makes a repeat offender).`;
+    const o = r.off, K = o.config, x = e.blocks.length === 1 ? o.byUnit[blockKey(e.floor, e.blocks[0])] : null;
+    if (!x) return `The blocks in this group were flagged on up to ${e.offDays} of the last ${K.WINDOW_DAYS} days.`;
+    const n = x.flags_in_window, dates = x.flagged_dates.map(md).join(', ');
+    return `Used more than ${K.RATIO_THRESHOLD} times the median block's units per room on ${n} of the last ${K.WINDOW_DAYS} days${n ? ' (' + dates + ')' : ''}.${x.consecutive_flag_streak ? ` That includes ${x.longest_streak} days in a row.` : ''}`;
   }
   /** Room by room inside one sampled block: who was in, who was not, and how the block's bill splits between the two.
    *  Each room carries an equal share of the bill. The block's wasted units on a day are handed to its sampled rooms in proportion to how empty each was. */
@@ -317,7 +316,7 @@ window.Energy = (function () {
       r.rooms.filter(x => x.floor === f && x.block === g).forEach(x => rows.push({ label: x.room, kind: 'room', p: x.p }));
       if (e) rows.push({ label: 'group', kind: 'grp', e: e.e, o: e.o, w: e.w });
       html += `<details class="grp"><summary><span class="gt">Group ${g} · rooms ${f * 100 + a}–${f * 100 + z}</span><span class="gs">${e && e.cat ? `<i class="chip ${CATS[e.cat].cls}">${CATS[e.cat].one}</i>` : ''}${e ? `${nf(e.waste / n, 1)} u wasted per ${unit(r)} · ${nf(100 * e.meanOcc)}% occupied` : 'no data'}</span></summary>
-        <div class="gb">${e && e.cat ? behaviour(r, e) : ''}<h4 class="gh">Room by room, day by day</h4>${heat(rows, days, cell)}${e ? `<h4 class="gh">Units used and wasted per ${unit(r)} by this group</h4>${gbars(r, e)}<div class="lgd"><span><i class="b1"></i>Units used</span><span><i class="b2"></i>Estimated waste</span></div>` : ''}</div></details>`;
+        <div class="gb">${e && e.cat ? behaviour(r, e) : ''}<h4 class="gh">Room by room, day by day</h4>${heat(rows, days, cell)}${e ? `<h4 class="gh">Units used and wasted per ${unit(r)} by this group</h4>${gbars(r, e)}<div class="lgd"><span><i class="b1"></i>Units used</span><span><i class="b2"></i>Waste</span></div>` : ''}</div></details>`;
     }
     return html + `<div class="lgd"><b>Rooms:</b><span><i class="o4"></i>Occupied almost all day</span><span><i class="o3"></i>Mostly</span><span><i class="o2"></i>About half</span><span><i class="o1"></i>Mostly empty</span><span><i class="o0"></i>Empty</span><span><i class="hc0"></i>No data</span></div>
       <div class="lgd"><b>Group row:</b><span><i class="e0"></i>Bill matches occupancy</span><span><i class="e1"></i>Slightly high</span><span><i class="e2"></i>High</span><span><i class="e3"></i>Very high</span><span><i class="e4"></i>Mostly unexplained</span></div>
@@ -392,15 +391,24 @@ window.Energy = (function () {
 
   function kpi(cls, icon, v, label, sub) { return `<div class="kp ${cls}"><div class="kh">${I(icon, 15)}<span>${label}</span></div><b>${v}</b><small>${sub}</small></div>`; }
   /** what students may see: for each wired group, per day, units used, units wasted and % occupied */
-  function pubData(r) {
-    const N = r.N, per = r.perFloor, bs = r.blockSize, blocks = [];
-    r.entries.forEach(e => e.blocks.forEach(b => {
-      const nR = Math.min(bs, per - (b - 1) * bs);
-      blocks.push({ f: e.floor, b, c: e.cat, od: e.offDays || 0, days: r.days.filter(d => e.o[d.date] != null).map(d => [d.date, +(d.units / N * nR).toFixed(2), +((e.w[d.date] || 0) * nR / e.nRooms).toFixed(2), Math.round(100 * e.o[d.date])]) });
-    }));
-    return { hostel: r.hostel, gran: r.gran, rate: r.rate, baselineDay: C.BASELINE_UNITS, from: r.cols.from, to: r.cols.to, demo: !!r.demo, blocks };
+  /** how occupied each room was on the latest day (percent). The server keeps it for the reminders and never shows a student another room. */
+  function latestOcc(r) {
+    const d = r.cols.to, rooms = {};
+    r.rooms.forEach(x => { const p = x.p[d], v = p ? p.filter(a => a >= 0) : []; if (v.length) rooms[x.room] = Math.round(v.reduce((s, a) => s + a, 0) / v.length); });
+    return { date: d, rooms };
   }
-  const pubBar = () => `<div class="pubbar glass"><div><b>${I('send', 16)}Publish to students</b><small>Students see only their own group of 8 rooms.${st.res && st.res.demo ? ' These are the sample results.' : ''}</small></div><button class="btn" id="en-pub" ${st.pub.busy ? 'disabled' : ''}>${st.pub.busy ? 'Publishing…' : 'Publish to students'}</button><div id="en-pubmsg" class="pm" role="status">${st.pub.err ? `<span class="err">${esc(st.pub.err)}</span>` : esc(st.pub.msg)}</div></div>`;
+  function pubData(r) {
+    const N = r.N, per = r.perFloor, bs = r.blockSize, blocks = [], off = r.off;
+    r.entries.forEach(e => e.blocks.forEach(b => {
+      const nR = Math.min(bs, per - (b - 1) * bs), x = off && off.byUnit[blockKey(e.floor, b)];
+      blocks.push({ f: e.floor, b, c: x ? x.key : null, od: x ? x.flags_in_window : 0, ks: !!(x && x.consecutive_flag_streak), fd: x ? x.flagged_dates : [], u: x ? +x.avg_units_per_day.toFixed(1) : 0, cap: C.BASELINE_UNITS * nR,
+        days: r.days.filter(d => e.o[d.date] != null).map(d => [d.date, +(d.units / N * nR).toFixed(2), +((e.w[d.date] || 0) * nR / e.nRooms).toFixed(2), Math.round(100 * e.o[d.date])]) });
+    }));
+    const out = { hostel: r.hostel, gran: r.gran, rate: r.rate, baselineDay: C.BASELINE_UNITS, from: r.cols.from, to: r.cols.to, demo: !!r.demo, blocks, occ: latestOcc(r) };
+    if (off) Object.assign(out, { win: { from: off.window.start, to: off.window.end, days: off.config.WINDOW_DAYS }, fault: off.fault_dates });
+    return out;
+  }
+  const pubBar = () => `<div class="pubbar glass"><div><b>${I('send', 16)}Publish to students</b><small>Students see only their own group of 8 rooms.</small></div><button class="btn" id="en-pub" ${st.pub.busy ? 'disabled' : ''}>${st.pub.busy ? 'Publishing…' : 'Publish to students'}</button><div id="en-pubmsg" class="pm" role="status">${st.pub.err ? `<span class="err">${esc(st.pub.err)}</span>` : esc(st.pub.msg)}</div></div>`;
   async function publishToStudents() {
     if (!st.res || st.pub.busy) return; st.pub = { busy: true, msg: '', err: '' }; paintPub();
     try { const r = await window.Api.publish(pubData(st.res)); st.pub = { busy: false, msg: 'Published ' + new Date(r.publishedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) + ' · ' + r.blocks + ' groups. Students see it on their next visit.', err: '' }; }
@@ -412,7 +420,7 @@ window.Energy = (function () {
     const r = st.res; if (!r) return '';
     const t = r.t, u = unit(r), blocks = r.entries.filter(e => e.waste > 0).sort((a, b) => b.waste - a.waste).slice(0, 10), fmax = Math.max(...r.floors.map(f => f.waste), 1);
     const mf = Math.min(r.floorsN, Math.max(1, st.mapFloor || 1)), day = d => r.days.find(x => x.date === d) || r.days[0], sd = st.day && r.days.some(x => x.date === st.day) ? st.day : r.worstDay;
-    const demoTag = r.demo ? `<div class="note demo-note">${I('flask-conical', 15)}<span>You are looking at <b>sample results</b> made from the synthetic Hostel A files. Add your own Wi-Fi file and bill above to replace them.</span></div>` : '';
+    const demoTag = '';
     return `${demoTag}<div class="rhd"><h2 class="h2 sm">${I('indian-rupee', 20)}Savings report</h2><span class="tag occ">${esc(r.hostel)} · ${md(r.cols.from)} to ${md(r.cols.to)} · ${r.gran === 'month' ? 'monthly' : 'daily'} bill</span></div>
       ${pubBar()}
       <div class="kpis">${kpi('g', 'indian-rupee', '₹' + nf(t.rupeesPer), `Could be saved per ${u}`, `₹${nf(t.rupees)} over ${t.nDays} days · ${nf(t.pct, 1)}% of the bill`)}
@@ -421,29 +429,67 @@ window.Energy = (function () {
         ${kpi('a', 'building-2', `${t.flaggedBlocks} of ${r.totalBlocks}`, 'Room groups flagged', `groups of ${r.blockSize} rooms whose bill stayed high while mostly empty, on 1 day in 4 or more`)}
         ${kpi('t', 'users', nf(t.occPct) + '%', 'Rooms occupied', `on average · empty about ${nf(t.emptyH, 1)} h a day`)}
         ${kpi('t', 'leaf', nf(t.co2), 'kg CO₂ avoidable', `at ${C.CO2_KG} kg per unit`)}</div>
-      <p class="note" style="margin-top:0">${r.sampled < r.N ? `Only ${r.sampled} of the ${r.N} rooms have Wi-Fi data, so each group of ${r.blockSize} rooms is judged from the sampled rooms on its floor.` : `All ${r.N} rooms have Wi-Fi data; each group of ${r.blockSize} rooms is judged from its own rooms.`} These are estimates, not meter readings.</p>
-      <div class="rgrid"><div class="card glass full"><h3>${I('chart-column', 19)}Units used and wasted per ${u}</h3><p class="d">Each bar is what the whole hostel was billed in a ${u}. The red part is our estimate of electricity used by rooms that were empty.</p>${bars(r, true)}<div class="lgd"><span><i class="b1"></i>Units used</span><span><i class="b2"></i>Estimated waste</span></div></div>
+      <p class="note" style="margin-top:0">${r.sampled < r.N ? `Only ${r.sampled} of the ${r.N} rooms have Wi-Fi data, so each group of ${r.blockSize} rooms is judged from the sampled rooms on its floor.` : `All ${r.N} rooms have Wi-Fi data; each group of ${r.blockSize} rooms is judged from its own rooms.`}</p>
+      <div class="rgrid"><div class="card glass full"><h3>${I('chart-column', 19)}Units used and wasted per ${u}</h3><p class="d">Each bar is what the whole hostel was billed in a ${u}. The red part is the electricity used by rooms that were empty.</p>${bars(r, true)}<div class="lgd"><span><i class="b1"></i>Units used</span><span><i class="b2"></i>Waste</span></div></div>
       <div class="card glass full"><h3>${I('indian-rupee', 19)}Rupees that could be saved per ${u}</h3><p class="d">Wasted units × ₹${nf(r.rate, 2)} per unit. If the empty rooms had been switched off, this is what each ${u} would have saved.</p>${bars(r, false)}</div>
       <div class="card glass"><h3>${I('activity', 19)}How much can one room use?</h3><p class="d">Units one room can use in a ${u}.</p>${hbars([{ l: 'Busiest ' + u + ' (baseline)', v: C.BASELINE_UNITS * r.avgDays }, { l: 'Average room', v: t.usedPer / r.N }], v => nf(v, 1) + ' u', C.BASELINE_UNITS * r.avgDays, true)}
         <p class="note">The baseline is the most one room can use: ${C.BASELINE_UNITS} units a ${u} if it is occupied all ${u}. A group of ${r.blockSize} rooms can use at most ${nf(C.BASELINE_UNITS * r.blockSize * r.avgDays)} units a ${u}. The average room is your bill ÷ ${r.N} rooms. Your busiest ${u} (${r.gran === 'month' ? monLabel(r.topDay) : md(r.topDay)}) came to ${nf(r.baselineDay * r.avgDays, 1)} units per room, so waste is measured against that ${u}.</p></div>
-      <div class="card glass"><h3>${I('layers', 19)}Waste by floor, per ${u}</h3><p class="d">Estimated units wasted on each floor in an average ${u}. Added up over all ${t.nDays} ${u}s the hostel total is ${nf(t.waste)} units.</p>${hbars(r.floors.map(f => ({ l: 'Floor ' + f.floor, v: f.waste / t.nDays })), (v, i) => (r.floors.find(f => 'Floor ' + f.floor === i.l).none ? 'no Wi-Fi data' : nf(v, 1) + ' u per ' + u + ' · ₹' + nf(v * r.rate)), fmax / t.nDays, true)}</div>
+      <div class="card glass"><h3>${I('layers', 19)}Waste by floor, per ${u}</h3><p class="d">Units wasted on each floor in an average ${u}. Added up over all ${t.nDays} ${u}s the hostel total is ${nf(t.waste)} units.</p>${hbars(r.floors.map(f => ({ l: 'Floor ' + f.floor, v: f.waste / t.nDays })), (v, i) => (r.floors.find(f => 'Floor ' + f.floor === i.l).none ? 'no Wi-Fi data' : nf(v, 1) + ' u per ' + u + ' · ₹' + nf(v * r.rate)), fmax / t.nDays, true)}</div>
       ${blocks.length ? `<div class="card glass full"><h3>${I('triangle-alert', 19)}Room groups wasting the most, per ${u}</h3><p class="d">Each line is a group of ${r.blockSize} rooms wired together, with the units it wasted in an average ${u} (period total in brackets).${r.sampled < r.N ? ' “Other” lines stand for all the groups on that floor without a sampled room.' : ''}</p>${hbars(blocks.map(e => ({ l: e.label, v: e.waste / t.nDays, tot: e.waste })), (v, i) => nf(v, 1) + ' u per ' + u + ' · ₹' + nf(v * r.rate) + ' (' + nf(i.tot) + ' u in all)', 0, true)}
         <p class="note">At the top, rooms in a group were empty for about ${nf(blocks[0].emptyH, 1)} h a ${u === 'day' ? 'day' : 'month'} while the hostel's bill stayed high.</p></div>` : ''}
-      <div class="card glass full"><h3>${I('users', 19)}Behaviour categories</h3><p class="d">Every block of rooms falls into one of three groups. First we compare the block with the hostel average, then we look at how far above it the block went.</p>
-        <div class="cats">${['repeat', 'average', 'good'].map(k => { const list = r.entries.filter(e => e.cat === k).sort((a, b) => b.avgExcess - a.avgExcess), c = CATS[k], w = list.reduce((s, e) => s + e.waste, 0);
-          return `<details class="catc ${c.cls}" ${k === 'repeat' ? 'open' : ''}><summary><span class="ct">${I(c.icon, 16)}${c.name}</span><span class="cn"><b>${r.cat.counts[k]}</b> block${r.cat.counts[k] === 1 ? '' : 's'}${w ? ` · ₹${nf(w * r.rate)} wasted` : ''}</span></summary>
-          ${list.length ? list.slice(0, 40).map(e => `<div class="cr"><span>${esc(e.label)}</span><small>${nf(e.avgExcess, 1)} u/room/day wasted · ${nf(100 * e.meanOcc)}% occupied${k === 'good' ? '' : ` · ${e.offDays} high day${e.offDays === 1 ? '' : 's'}`}</small></div>`).join('') + (list.length > 40 ? `<p class="note">and ${list.length - 40} more</p>` : '') : '<p class="note">None.</p>'}</details>`; }).join('')}</div>
-        <p class="note"><b>How blocks are sorted.</b> Every room is billed an equal share, so we sort on electricity that room occupancy cannot explain (units per room per day). The hostel average is <b>${nf(r.cat.avgExcess, 2)}</b>. A block <b>below ${nf(100 * CAT.NEAR_AVG)}% of that</b> is <b>good / outstanding</b>. A block at or above it is a <b>repeat offender</b> if, on ${CAT.OFFENCE_DAYS} or more days, the unexplained draw reached ${nf(100 * CAT.OFFENCE_FRAC)}% of the ${C.BASELINE_UNITS}-unit room baseline (about ${nf(C.BASELINE_UNITS * CAT.OFFENCE_FRAC, 1)} units per room); otherwise an <b>averager</b>. Open a block under “Floor by floor” to see which rooms were empty while the block's bill ran.</p></div>
       <div class="card glass full"><h3>${I('clock', 19)}A closer look at one day</h3><p class="d">When each sampled room was occupied, in four parts of the day. Pick a day and a floor.</p>
         <select class="field" id="en-day" style="max-width:260px">${r.days.map(d => `<option value="${d.date}" ${d.date === sd ? 'selected' : ''}>${d.date} · ${nf(d.units)} units billed</option>`).join('')}</select>
         <div class="pgw" style="margin-top:12px">${pager(r, mf)}</div>
         <div id="en-dd" style="margin-top:12px">${dayDetail(r, sd, mf)}</div><div class="lgd"><span><i class="o4"></i>Occupied</span><span><i class="o2"></i>About half</span><span><i class="o0"></i>Empty</span><span><i class="hc0"></i>No data</span></div>
-        <p class="note">Estimated waste that day, whole hostel: <b>${nf(day(sd).waste)} units</b> (₹${nf(day(sd).waste * r.rate)}) out of ${nf(day(sd).units)} billed.</p></div>
+        <p class="note">Waste that day, whole hostel: <b>${nf(day(sd).waste)} units</b> (₹${nf(day(sd).waste * r.rate)}) out of ${nf(day(sd).units)} billed.</p></div>
       <div class="card glass full"><h3>${I('calendar-days', 19)}Floor by floor, day by day</h3><p class="d">Use the floor buttons to page through the building. Each square is a day. Rooms: green means occupied most of the day, red means empty most of the day. The group row shows days when the hostel's bill stayed high although the group's rooms were mostly empty.</p>
         <div class="pgw">${pager(r, mf)}</div><div id="en-fm" style="margin-top:8px">${floorMap(r, mf)}</div></div>
       <div class="card glass"><h3>${I('activity', 19)}Does the bill follow the rooms being used?</h3><p class="d">Each dot is one day. Further right means more rooms were occupied; higher means a bigger bill.</p>${scatter(r)}
         <p class="note">On the quietest days (about ${nf(100 * r.link.quiet.occ)}% occupied) the hostel was billed about <b>${nf(r.link.quiet.units)} units</b>; on the busiest days (about ${nf(100 * r.link.busy.occ)}% occupied) about <b>${nf(r.link.busy.units)} units</b>. The bill rises when people are in, so a day with a high bill but few people in is where waste is likely to hide.</p></div>
       <div class="card glass full"><h3>${I('download', 19)}Download</h3><p class="d">Every group, every day, as a spreadsheet.</p><div class="btnrow"><button class="btn" id="en-x">${I('download', 15)}Download the day-by-day CSV</button></div></div></div>`;
+  }
+
+  /** the block-bill result: how many blocks per label, who they are, system-fault dates and the 20 units a room check */
+  function offCard() {
+    const o = st.off; if (!o) return '';
+    const K = o.config, w = o.window, S = o.summary, byFlags = (a, b) => b.flags_in_window - a.flags_in_window || 0;
+    const row = b => `<div class="cr"><span>${esc(b.unit)} · rooms ${esc(b.rooms)}</span><small>${b.flags_in_window} flag${b.flags_in_window === 1 ? '' : 's'}${b.flagged_dates.length ? ' · ' + b.flagged_dates.map(md).join(', ') : ''}${b.consecutive_flag_streak ? ` · ${b.longest_streak} days in a row` : ''}</small></div>`;
+    const groups = ['repeat', 'watch', 'normal'].map(k => { const c = CATS[k], list = o.blocks.filter(b => b.key === k).sort(byFlags);
+      return `<details class="catc ${c.cls}" ${k === 'repeat' ? 'open' : ''}><summary><span class="ct">${I(c.icon, 16)}${c.name}</span><span class="cn"><b>${list.length}</b> block${list.length === 1 ? '' : 's'}</span></summary>${list.length ? list.map(row).join('') : '<p class="note">None.</p>'}</details>`; }).join('');
+    const cap = st.cap || [], capRows = cap.slice(0, 12).map(x => `<div class="cr"><span>${esc(x.unit)} · ${md(x.date)}</span><small>${nf(x.units)} units over ${x.room_count} rooms · ${nf(x.units_per_room, 1)} a room · limit ${nf(x.limit)}</small></div>`).join('');
+    return `<div class="card glass full"><h3>${I('users', 19)}Repeat offender check</h3>
+      <p class="d">${esc(st.blkName || 'Block bill')} · ${o.rows ? nf(S.total) + ' blocks' : ''} · flags counted from ${md(w.start)} to ${md(w.end)} (${K.WINDOW_DAYS} days). On every day each block's units per room are compared with the median block. More than ${K.RATIO_THRESHOLD} times the median is a flag.</p>
+      <div class="cats">${groups}</div>
+      <p class="note">${K.WATCH_MIN > 1 ? `0 to ${K.WATCH_MIN - 1} flags is Normal, ${K.WATCH_MIN} to ${K.REPEAT_MIN - 1} is Watch, ${K.REPEAT_MIN} or more is Repeat offender.` : ''} ${o.fault_dates.length ? `Left out as system faults (more than ${nf(100 * K.FAULT_SHARE)}% of blocks flagged): ${o.fault_dates.map(md).join(', ')}.` : `No day had more than ${nf(100 * K.FAULT_SHARE)}% of blocks flagged, so no day was left out (busiest day ${nf(100 * o.max_flagged_share, 1)}%).`} The bill is by block, so this says nothing about any one room.</p>
+      <h4 class="gh">Units per room above ${K.HARD_CAP_PER_ROOM} in a day</h4>
+      ${cap.length ? `<p class="note">${cap.length} block day${cap.length === 1 ? '' : 's'} went over (limit ${K.HARD_CAP_PER_ROOM * 8} units for 8 rooms, ${K.HARD_CAP_PER_ROOM * 2} for 2). This check does not depend on the labels.</p><div class="cats"><details class="catc r"><summary><span class="ct">${I('triangle-alert', 16)}Over the limit</span><span class="cn"><b>${cap.length}</b></span></summary>${capRows}${cap.length > 12 ? `<p class="note">and ${cap.length - 12} more in the CSV</p>` : ''}</details></div>` : `<p class="note">No block went over ${K.HARD_CAP_PER_ROOM} units per room in a day.</p>`}
+      <div class="btnrow"><button class="btn" id="en-offcsv">${I('download', 15)}Download the block table</button><button class="btn ghost" id="en-capcsv">${I('download', 15)}Download the over-limit days</button></div></div>`;
+  }
+
+  /** reminder emails: who gets what, when, and what has gone out */
+  const KIND = { repeat_empty: 'Repeat offender block, room empty · 3 a day', watch_empty: 'Watch block, room empty · once a day', alert_all: 'Watch or repeat offender block, room in use · once a day', normal: 'Normal block, saved electricity · once a day' };
+  const STAT = { sent: 'sent', outbox: 'saved in the outbox', held: 'held, not on the allowed list', failed: 'failed' };
+  function remCard() {
+    const m = st.rem; if (!m) return `<div class="card glass full"><h3>${I('send', 19)}Reminder emails</h3><p class="d">Loading…</p></div>`;
+    if (m.error) return `<div class="card glass full"><h3>${I('send', 19)}Reminder emails</h3><p class="note">${esc(m.error)}</p></div>`;
+    const kinds = Object.keys(KIND).map(k => `<div class="er"><span>${KIND[k]}</span><b>${nf(m.byKind[k] || 0)} students</b></div>`).join('');
+    const rows = m.recent.slice(0, 12).map(e => `<div class="cr"><span>${esc(e.to)} · room ${esc(e.room)}</span><small>${m.slots[e.slot]} · ${new Date(e.at).toLocaleDateString([], { day: 'numeric', month: 'short' })} · ${STAT[e.status] || e.status}${e.error ? ' (' + esc(e.error) + ')' : ''}</small></div>`).join('');
+    const prev = m.preview ? `<div class="note" style="white-space:pre-wrap"><b>${esc(m.preview.subject)}</b>\n${esc(m.preview.text)}</div>` : '';
+    return `<div class="card glass full"><h3>${I('send', 19)}Reminder emails</h3>
+      <p class="d">Sent at ${m.slots.join(', ')} (${esc(m.timezone)}) to the students in the published blocks. Real mail goes only to ${m.provider === 'outbox only' ? 'no one yet (no mail service is set up), so messages are saved in the outbox' : m.allowlist === '*' ? 'every address' : esc(m.allowlist.join(', '))}.</p>
+      ${m.published ? kinds : '<p class="note">Publish the results first.</p>'}
+      <label class="fl" style="margin-top:12px">See one student's email</label><div class="btnrow"><input class="field" id="rem-email" style="max-width:320px" placeholder="student@thapar.edu" value="${esc(st.remEmail)}"><button class="btn ghost" id="rem-prev">${I('eye', 15)}Preview</button><button class="btn" id="rem-run" ${st.remBusy || !m.published ? 'disabled' : ''}>${I('send', 15)}Run the open time slot now</button></div>${prev}
+      ${rows ? `<h4 class="gh">Latest messages</h4><div class="cats"><details class="catc g" open><summary><span class="ct">${I('send', 16)}Outbox</span><span class="cn"><b>${m.recent.length}</b> shown</span></summary>${rows}</details></div>` : ''}</div>`;
+  }
+  async function loadRem(email) {
+    try { st.rem = await window.Api.notify(email); } catch (e) { st.rem = { error: e.message || 'Could not load the reminders.' }; }
+    const el = root && root.querySelector('#en-rem'); if (el) { el.innerHTML = remCard(); bindRem(); }
+  }
+  function bindRem() {
+    const $ = s => root && root.querySelector(s); if (!root) return;
+    const em = $('#rem-email'); if (em) em.oninput = () => { st.remEmail = em.value; };
+    const pv = $('#rem-prev'); if (pv) pv.onclick = () => loadRem(st.remEmail.trim());
+    const rn = $('#rem-run'); if (rn) rn.onclick = async () => { st.remBusy = true; rn.disabled = true; try { await window.Api.notifyRun('due'); await new Promise(r => setTimeout(r, 1500)); } catch (e) { st.rem = { error: e.message }; } st.remBusy = false; loadRem(st.remEmail.trim()); };
   }
 
   function page() {
@@ -452,7 +498,8 @@ window.Energy = (function () {
       ${controls()}
       ${dropCard('wifi', 'wifi', '1 · Wi-Fi occupancy data', 'Raw polls (Timestamp, Room, RSSI…) or a window-features file with one row per room per 5-minute window.', st.wifi ? `${st.wifiName} · ${st.wifi.summary.rooms} rooms · ${st.wifi.summary.windows.toLocaleString()} windows` : '', '', ['.xlsx,.xls,.csv,text/csv', '.xlsx · .xls · .csv'])}
       ${dropCard('bill', 'file-spreadsheet', '2 · Electricity bill', 'Units for the whole hostel, per day or per month, from a CSV, Excel or PDF bill, or typed in below.', st.bill ? `${st.billName} · ${st.bill.parsed.days.length} days` : '', billInfo(), ['.xlsx,.xls,.csv,.pdf,text/csv,application/pdf', '.csv · .xlsx · .xls · .pdf'])}
-      ${hint}<div id="en-out">${results()}</div>`;
+      ${dropCard('blk', 'building-2', '3 · Block-level bill', 'One row per block per day (Date, Block, Room_Count, Units_Consumed_kWh…). It sets the Normal, Watch and Repeat offender labels.', st.blk ? `${st.blkName} · ${st.off ? st.off.summary.total : 0} blocks` : '', '', ['.csv,text/csv', '.csv'])}
+      ${hint}${offCard()}<div id="en-rem">${remCard()}</div><div id="en-out">${results()}</div>`;
   }
 
   /* ---------- summary for the other tabs ---------- */
@@ -474,7 +521,9 @@ window.Energy = (function () {
     if (st.res) return;
     try {
       const r = await (await fetch('sample-data/demo-hostelA.json')).json(); if (st.res || r.v !== 2) return;
-      r.demo = true; st.res = classify(r); const cur = S.get().savings; if (!cur || cur.demo) publish(r);
+      r.demo = true; st.res = classify(r);
+      if (!st.off) { try { useBlockBill(await (await fetch('sample-data/hostelA_May2026_block_bill_detail.csv')).text(), 'hostelA_May2026_block_bill_detail.csv'); } catch (e) { /* labels need the block bill */ } }
+      applyOff(st.res); const cur = S.get().savings; if (!cur || cur.demo) publish(r);
     } catch (e) { /* demo is optional */ }
     if (root) draw();
   }
@@ -498,14 +547,14 @@ window.Energy = (function () {
   const q = c => '"' + String(c).replace(/"/g, '""') + '"';
   function dayCsv() {
     const r = st.res; if (!r) return '';
-    const L = [['Room_group', 'Floor', 'Date', 'Occupied_share_of_day', 'Empty_hours', 'Bill_share_per_room_units', 'Estimated_waste_units', 'Estimated_waste_rupees']], sh = Object.fromEntries(r.days.map(d => [d.date, d.share]));
+    const L = [['Room_group', 'Floor', 'Date', 'Occupied_share_of_day', 'Empty_hours', 'Bill_share_per_room_units', 'Waste_units', 'Waste_rupees']], sh = Object.fromEntries(r.days.map(d => [d.date, d.share]));
     r.entries.slice().sort((a, b) => a.floor - b.floor || a.first - b.first).forEach(e => Object.keys(e.w).sort().forEach(d => L.push([e.label, e.floor, d, e.o[d], (24 * (1 - e.o[d])).toFixed(1), sh[d].toFixed(3), e.w[d], (e.w[d] * r.rate).toFixed(2)])));
     return L.map(row => row.map(q).join(',')).join('\n');
   }
   function summaryCsv() {
     const r = st.res; if (!r) return '';
     const t = r.t, u = unit(r), L = [['Twinergy savings summary'], ['Hostel', r.hostel], ['Bill', r.gran === 'month' ? 'monthly' : 'daily'], ['Period', r.cols.from + ' to ' + r.cols.to], ['Price per unit (INR)', r.rate.toFixed(2)], [],
-      [`Units used per ${u} (average)`, t.usedPer.toFixed(1)], [`Units wasted per ${u} (average)`, t.wastePer.toFixed(1)], [`Rupees that could be saved per ${u} (average)`, Math.round(t.rupeesPer)], ['Units used in total', t.billU.toFixed(0)], ['Units wasted in total (estimate)', t.waste.toFixed(0)],
+      [`Units used per ${u} (average)`, t.usedPer.toFixed(1)], [`Units wasted per ${u} (average)`, t.wastePer.toFixed(1)], [`Rupees that could be saved per ${u} (average)`, Math.round(t.rupeesPer)], ['Units used in total', t.billU.toFixed(0)], ['Units wasted in total', t.waste.toFixed(0)],
       ['Rupees that could be saved in total', Math.round(t.rupees)], ['Share of the bill (%)', t.pct.toFixed(1)], [`Baseline: most one room can use per ${u}`, r.baseline.toFixed(2)], ['Room groups flagged', t.flaggedBlocks + ' of ' + r.totalBlocks], [], [Unit(r), 'Units used', 'Units wasted', 'Rupees']];
     r.buckets.forEach(b => L.push([b.key, b.units.toFixed(0), b.waste.toFixed(1), Math.round(b.rupees)]));
     L.push([], ['Floor', 'Units wasted', 'Rupees']); r.floors.forEach(f => L.push(['Floor ' + f.floor, f.waste.toFixed(0), Math.round(f.rupees)]));
@@ -518,7 +567,7 @@ window.Energy = (function () {
   function recompute() {
     st.err = '';
     if (st.wifi && st.bill) {
-      try { st.res = analyze(st.wifi, st.bill.parsed, opts()); st.res.demo = false; publish(st.res); } catch (e) { st.err = e.message; }
+      try { st.res = analyze(st.wifi, st.bill.parsed, opts()); st.res.demo = false; applyOff(st.res); publish(st.res); } catch (e) { st.err = e.message; }
     } else if (st.wifi || st.bill) { /* wait for the other file; sample results stay on screen */ }
   }
   function draw() { if (!root) return; const y = scroller.scrollTop; root.innerHTML = page(); bind(); scroller.scrollTop = y; }
@@ -532,6 +581,19 @@ window.Energy = (function () {
       const { res } = await window.Compute.call('run', { rows, options: wifiOpts(), model: S.getModel() });
       st.wifi = res; st.wifiName = file.name; st.busy = ''; recompute();
     } catch (e) { st.busy = ''; st.err = 'Could not read the Wi-Fi file: ' + e.message; }
+    draw();
+  }
+  /** read the block-level bill, run the repeat-offender rules and put the labels on the results */
+  function useBlockBill(text, name) {
+    const O = window.Offenders, recs = O.parseCsv(text), off = O.detect(recs, { log: null });
+    if (!off.blocks.length) throw new Error(off.skipped.length ? `Every row was skipped (first reason: ${off.skipped[0].reason}).` : 'No rows with a date, block, Room_Count and units.');
+    st.blk = recs; st.blkName = name; st.off = off; st.cap = O.hardCapCheck(recs, { log: null });
+    if (st.res) applyOff(st.res);
+  }
+  function applyOff(r) { if (st.off) { r.off = slim(st.off); classify(r); } return r; }
+  async function loadBlk(file) {
+    if (!file) return; st.err = '';
+    try { useBlockBill(await file.text(), file.name); } catch (e) { st.err = 'Could not read the block bill: ' + e.message; }
     draw();
   }
   function setBill(table, name) { st.pick = {}; st.bill = { table, parsed: readBill(table, st.pick) }; st.billName = name; st.busy = ''; recompute(); }
@@ -559,6 +621,8 @@ window.Energy = (function () {
     const $ = s => root && root.querySelector(s); if (!root) return;
     const pb = $('#en-pub'); if (pb) pb.onclick = publishToStudents;
     const x = $('#en-x'); if (x) x.onclick = () => download('hostelA_savings_by_day.csv', dayCsv());
+    const oc = $('#en-offcsv'); if (oc) oc.onclick = () => download('hostelA_block_labels.csv', window.Offenders.toCsv(st.off));
+    const cc = $('#en-capcsv'); if (cc) cc.onclick = () => download('hostelA_over_limit_days.csv', window.Offenders.capCsv(st.cap));
     const day = () => (st.day && st.res.days.some(x => x.date === st.day) ? st.day : st.res.worstDay);
     const dsel = $('#en-day'); if (dsel) dsel.onchange = () => { st.day = dsel.value; $('#en-dd').innerHTML = dayDetail(st.res, day(), st.mapFloor); };
     root.querySelectorAll('.pgw').forEach(w => { w.onclick = e => { const b = e.target.closest('[data-mf]'); if (!b || b.disabled) return; st.mapFloor = +b.dataset.mf; root.querySelectorAll('.pgw').forEach(x => { x.innerHTML = pager(st.res, st.mapFloor); }); $('#en-fm').innerHTML = floorMap(st.res, st.mapFloor); $('#en-dd').innerHTML = dayDetail(st.res, day(), st.mapFloor); }; });
@@ -567,13 +631,13 @@ window.Energy = (function () {
     const $ = s => root.querySelector(s);
     const drop = (id, fn) => { const d = $('#dr-' + id); $('#f-' + id).onchange = e => { fn(e.target.files[0]); e.target.value = ''; };
       ['dragenter', 'dragover'].forEach(n => d.addEventListener(n, e => { e.preventDefault(); d.classList.add('over'); })); ['dragleave', 'drop'].forEach(n => d.addEventListener(n, e => { e.preventDefault(); d.classList.remove('over'); })); d.addEventListener('drop', e => fn(e.dataTransfer.files[0])); };
-    drop('wifi', loadWifi); drop('bill', loadBill);
+    drop('wifi', loadWifi); drop('bill', loadBill); drop('blk', loadBlk);
     root.querySelectorAll('[data-pk]').forEach(el => { el.onchange = () => repick(el.dataset.pk, el.value); });
     const pt = $('#en-paste'); if (pt) { pt.oninput = () => { st.paste = pt.value; }; $('#en-pu').onclick = () => useText(pt.value); }
     const sm = $('#en-sm'); if (sm) sm.onclick = async () => { try { const t = await (await fetch('sample-data/hostelA_electricity_bill_May2026.csv')).text(); const sheets = (await window.Compute.call('aoa', { buffer: new TextEncoder().encode(t).buffer, name: 'sample.csv' })).sheets; setBill(tableFromSheets(sheets), 'hostelA_electricity_bill_May2026.csv'); } catch (e) { st.err = 'Could not load the sample bill: ' + e.message; } draw(); };
-    bindOut();
+    bindOut(); bindRem();
   }
-  function mount(el) { scroller = el; el.innerHTML = '<div class="enw"></div>'; root = el.firstChild; draw(); ensureDemo(); }
+  function mount(el) { scroller = el; el.innerHTML = '<div class="enw"></div>'; root = el.firstChild; draw(); ensureDemo(); loadRem(); }
   function unmount() { root = scroller = null; }
-  return { pdfAoa, mount, unmount, analyze, classify, roomBreakdown, CAT, readBill, tableFromSheets, tableFromText, toISO, st, ensureDemo, monitorHtml, summaryCsv, dayCsv, result: () => st.res };
+  return { pdfAoa, mount, unmount, analyze, classify, roomBreakdown, pubData, CATS, slim, useBlockBill, readBill, tableFromSheets, tableFromText, toISO, st, ensureDemo, monitorHtml, summaryCsv, dayCsv, result: () => st.res };
 })();

@@ -7,7 +7,7 @@
   "engines": { "node": ">=20" },
   "scripts": {
     "start": "node server/server.js",
-    "test": "node --test tests/server.test.js tests/energy.test.js",
+    "test": "node --test tests/*.test.js",
     "test:ui": "python3 tests/e2e_ui.py"
   }
 }

@@ -44,7 +44,7 @@ test('Google sign-in: admin emails, roles and session cookie', async () => {
     const noList = await t.call('POST', '/api/auth/google', { body: { token: 'good:ghost@thapar.edu' } }); assert.equal(noList.s, 403); assert.match(noList.j.error, /allocation list/); assert.equal(t.app.db().users['ghost@thapar.edu'], undefined, 'no account is created for a refused email');
     const s = await t.as(t.rostered('stud@thapar.edu'));
     assert.equal((await t.call('POST', '/api/role', { jar: s, body: { role: 'admin' } })).s, 403, 'student cannot pick admin');
-    { const adm = await t.as(ADMIN); assert.deepEqual((await t.call('GET', '/api/me', { jar: adm })).j.user.allowedRoles, ['admin', 'student']);
+    { t.app.roster.delete(ADMIN); delete t.app.db().users[ADMIN].room; const adm = await t.as(ADMIN); assert.deepEqual((await t.call('GET', '/api/me', { jar: adm })).j.user.allowedRoles, ['admin', 'student']);
       assert.equal((await t.call('POST', '/api/role', { jar: adm, body: { role: 'guard' } })).s, 403);
       assert.equal((await t.call('POST', '/api/role', { jar: adm, body: { role: 'admin' } })).s, 200);
       assert.equal((await t.call('POST', '/api/student/room', { jar: adm, body: { room: '101' } })).s, 403, 'admin role cannot use student routes');
@@ -81,6 +81,7 @@ test('student: allocated room, block lookup, own block only', async () => {
     // a stale room saved earlier is replaced by the official allocation at the next sign-in
     t.app.db().users['b@thapar.edu'].room = '858'; const s3 = await t.as('b@thapar.edu'); assert.equal((await t.call('GET', '/api/me', { jar: s3 })).j.user.room, '101');
     // an administrator who is not on the list picks a room once, within the resident cap
+    t.app.roster.delete('akansal_be23@thapar.edu');
     const ad = await t.as('akansal_be23@thapar.edu'); await t.call('POST', '/api/role', { jar: ad, body: { role: 'student' } });
     assert.equal((await t.call('POST', '/api/student/room', { jar: ad, body: { room: '858' } })).s, 200); assert.equal((await t.call('POST', '/api/student/room', { jar: ad, body: { room: '101' } })).s, 409);
     // removing a student from the list ends their session
@@ -94,12 +95,30 @@ test('roster file parsing: domain, rooms, duplicates, quotes', () => {
   const r = loadRoster(csv); assert.deepEqual([...r.map.keys()], ['n@thapar.edu', 'asha@thapar.edu']); assert.equal(r.map.get('n@thapar.edu').name, 'Singh, Naman'); assert.equal(r.map.get('asha@thapar.edu').room, '101'); assert.equal(r.skipped.length, 4);
 });
 
-test('the shipped roster: 2 students for every room 101-858, thapar.edu only, no secrets', () => {
-  const { loadRoster } = require('../server/server.js'), r = loadRoster(fs.readFileSync(path.join(__dirname, '..', 'server', 'roster', 'hostelA-roster.csv'), 'utf8'));
+test('the shipped roster: 2 per room 101-858, students on thapar.edu, the three administrators allocated, hashes only', () => {
+  const { loadRoster, DEFAULT_ADMINS } = require('../server/server.js'), r = loadRoster(fs.readFileSync(path.join(__dirname, '..', 'server', 'roster', 'hostelA-roster.csv'), 'utf8'), DEFAULT_ADMINS);
   assert.equal(r.skipped.length, 0); assert.equal(r.map.size, 928); const per = {}; for (const v of r.map.values()) per[v.room] = (per[v.room] || 0) + 1;
   assert.equal(Object.keys(per).length, 464); assert.ok(Object.values(per).every(n => n === 2)); assert.equal(Math.min(...Object.keys(per)), 101); assert.equal(Math.max(...Object.keys(per)), 858);
-  assert.ok([...r.map.values()].every(v => v.hash === ''), 'no password hashes are committed'); for (const e of r.map.keys()) assert.ok(/^[a-z]+@thapar\.edu$/.test(e), e);
-  assert.ok(!r.map.has('nsingh1_be23@thapar.edu'));
+  for (const [e, v] of r.map) { assert.ok(DEFAULT_ADMINS.includes(e) || /^[a-z]+@thapar\.edu$/.test(e), e); assert.match(v.hash, /^scrypt\$[0-9a-f]{32}\$[0-9a-f]{64}$/, 'only hashes are committed: ' + e); }
+  assert.equal(new Set([...r.map.values()].map(v => v.hash)).size, 928, 'every password is different');
+  assert.deepEqual(DEFAULT_ADMINS.map(e => r.map.get(e).room), ['108', '334', '224']);
+  assert.equal(JSON.stringify([...r.map.values()]).match(/password"/g), null);
+});
+test('administrators may sit in the roster with any email domain, other students may not', () => {
+  const { loadRoster } = require('../server/server.js'), rows = [{ name: 'A', email: 'ad@gmail.com', room: '101', password_hash: '' }, { name: 'B', email: 'st@gmail.com', room: '101', password_hash: '' }, { name: 'C', email: 'ok@thapar.edu', room: '102', password_hash: '' }];
+  const r = loadRoster(rows, ['ad@gmail.com']); assert.deepEqual([...r.map.keys()], ['ad@gmail.com', 'ok@thapar.edu']); assert.deepEqual(r.skipped, ['st@gmail.com']);
+  assert.deepEqual([...loadRoster(rows).map.keys()], ['ok@thapar.edu'], 'without an admin list the domain rule applies to everyone');
+});
+test('the original administrators sign in, by Google or password, from any domain, and reach the administrator role', async () => {
+  const t = await boot({ roster: fs.readFileSync(path.join(__dirname, '..', 'server', 'roster', 'hostelA-roster.csv'), 'utf8') });
+  try {
+    for (const e of ['nsingh1_be23@thapar.edu', 'akansal_be23@thapar.edu', 'ananyasingh1852004@gmail.com']) {
+      const jar = {}, r = await t.call('POST', '/api/auth/google', { jar, body: { token: 'good:' + e } }); assert.equal(r.s, 200, e); assert.deepEqual(r.j.user.allowedRoles, ['admin', 'student']); assert.equal(r.j.user.role, null, 'they choose a role after signing in');
+      assert.equal((await t.call('POST', '/api/role', { jar, body: { role: 'admin' } })).s, 200); assert.equal((await t.call('GET', '/api/admin/issues', { jar })).s, 200, e + ' can use the administrator pages');
+      assert.equal((await t.call('POST', '/api/role', { jar, body: { role: 'student' } })).s, 200); assert.equal((await t.call('GET', '/api/me', { jar })).j.user.roomLocked, true);
+    }
+    assert.equal((await t.call('POST', '/api/auth/google', { body: { token: 'good:stranger@gmail.com' } })).s, 403);
+  } finally { await t.close(); }
 });
 
 test('password sign-in: scrypt hashes from the roster, lockout, no account hints', async () => {
@@ -126,9 +145,9 @@ test('password sign-in: scrypt hashes from the roster, lockout, no account hints
 test('behaviour category survives publishing and reaches only that block\'s students', async () => {
   const t = await boot();
   try {
-    const adm = await t.admin(), r = results(); r.blocks[0].c = 'repeat'; r.blocks[0].od = 9; r.blocks[1].c = 'hacker<script>'; r.blocks[1].od = -4; r.blocks[2].c = 'good'; r.blocks[2].od = 1e9;
+    const adm = await t.admin(), r = results(); r.blocks[0].c = 'repeat'; r.blocks[0].od = 9; r.blocks[1].c = 'hacker<script>'; r.blocks[1].od = -4; r.blocks[2].c = 'normal'; r.blocks[2].od = 1e9;
     assert.equal((await t.call('POST', '/api/admin/publish', { jar: adm, body: { results: r } })).s, 200);
-    const pub = t.app.db().published.blocks; assert.deepEqual([pub[0].c, pub[0].od, pub[1].c, pub[1].od, pub[2].c, pub[2].od], ['repeat', 9, null, 0, 'good', 0], 'unknown categories and silly counts are dropped');
+    const pub = t.app.db().published.blocks; assert.deepEqual([pub[0].c, pub[0].od, pub[1].c, pub[1].od, pub[2].c, pub[2].od], ['repeat', 9, null, 0, 'normal', 0], 'unknown categories and silly counts are dropped');
     const s = await t.student('o@thapar.edu', '101'); const b = (await t.call('GET', '/api/student/block', { jar: s })).j; assert.equal(b.cat, 'repeat'); assert.equal(b.offDays, 9);
     const s2 = await t.student('o2@thapar.edu', '109'); assert.equal((await t.call('GET', '/api/student/block', { jar: s2 })).j.cat, null);
   } finally { await t.close(); }
