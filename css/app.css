@@ -598,9 +598,9 @@ details.grp .gs { font-weight: 500; color: var(--muted); font-size: 12.5px; } de
 .flw { display: contents; }
 .body > .sitefoot { grid-column: 1 / -1; }
 @media (max-width: 899px) { .login .sitefoot { padding-right: 62px; } }
-/* sign-in page: on wide screens Report an issue and Install app sit in the bottom right corner of the page, outside the box */
-.screen > .sitefoot { display: none; }
+/* sign-in page: on wide screens Report an issue stays at the bottom of the box and Install app sits in the bottom right corner of the page */
+.screen > .sitefoot.corner { display: none; }
 @media (min-width: 600px) {
-  .login .sitefoot { display: none; }
-  .screen:not(.app) > .sitefoot { display: flex; position: absolute; right: 24px; bottom: 18px; margin: 0; padding: 3px 10px; gap: 6px; justify-content: flex-end; background: var(--card); border: 1px solid var(--edge); border-radius: 22px; -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+  .login .sitefoot .inst { display: none; }
+  .screen:not(.app) > .sitefoot.corner { display: flex; position: absolute; right: 24px; bottom: 18px; margin: 0; padding: 3px 10px; justify-content: flex-end; background: var(--card); border: 1px solid var(--edge); border-radius: 22px; -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
 }

@@ -14,9 +14,11 @@ window.V = (function () {
   const brand = () => `<div class="brand"><img class="logo" src="assets/logo.png" alt="CoE DSAI logo"><div><h1>Twinergy</h1><div class="coe">CoE | DSAI</div><div class="tagline">Smart Energy for Smart Campuses</div></div></div>
       <div class="hero glass">${I('leaf', 15)}<h2>Behavioural Energy Optimization System</h2><p>Detect energy waste, reduce costs, and minimize carbon footprint across your campus.</p></div>`;
   const ISSUE_URL = 'https://mail.google.com/mail/?view=cm&fs=1&to=' + encodeURIComponent('wifi.administrator@gmail.com') + '&su=' + encodeURIComponent('Twinergy issue') + '&body=' + encodeURIComponent('Hello,\n\nI would like to report this issue with Twinergy:\n\n');
-  const sitefoot = () => `<div class="sitefoot"><a href="${ISSUE_URL}" target="_blank" rel="noopener noreferrer">${I('mail', 16)}Report an issue</a><button class="inst" data-act="install">${I('download', 16)}Install app</button></div>`;
+  const installBtn = `<button class="inst" data-act="install">${I('download', 16)}Install app</button>`;
+  const sitefoot = withInstall => `<div class="sitefoot"><a href="${ISSUE_URL}" target="_blank" rel="noopener noreferrer">${I('mail', 16)}Report an issue</a>${withInstall ? installBtn : ''}</div>`;
+  const installCorner = () => `<div class="sitefoot corner">${installBtn}</div>`;
   const foot = dark => `<button class="themebtn" data-act="theme">${I(dark ? 'sun' : 'moon', 18)}<span>${dark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}</span></button>
-      <div class="foot">v1.0.0 • Made with ${I('leaf', 14)} for Thapar Institute</div>${sitefoot()}`;
+      <div class="foot">v1.0.0 • Made with ${I('leaf', 14)} for Thapar Institute</div>${sitefoot(true)}`;
   function login(a, dark) {
     const err = a.err ? `<div class="err" role="alert">${esc(a.err)}</div>` : '';
     if (a.state === 'loading') return `<div class="login">${brand()}<p class="note" style="text-align:center">Checking your session…</p>${foot(dark)}</div>`;
@@ -131,5 +133,5 @@ window.V = (function () {
       <button class="det" data-act="open-wifi">${I('thermometer', 22)}<span><b>Wi-Fi occupancy</b><small>Floor-by-floor occupancy from the Wi-Fi data</small></span><span class="radio"></span></button>`;
   }
 
-  return { login, header, tabs, overview, alerts, reports, alertCard, esc, num, clock, MSG, ROLES, hostels, sitefoot, ISSUE_URL };
+  return { login, header, tabs, overview, alerts, reports, alertCard, esc, num, clock, MSG, ROLES, hostels, sitefoot, installCorner, ISSUE_URL };
 })();

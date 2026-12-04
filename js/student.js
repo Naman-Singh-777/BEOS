@@ -20,7 +20,7 @@ window.Student = (function () {
   }
 
   const CATS = {
-    repeat: { cls: 'r', icon: 'triangle-alert', t: 'Repeat offender', d: (n, w) => `Your block used more electricity per room than the typical block on ${n} of the last ${w} days. Please switch off lights and ACs when you leave the room.` },
+    repeat: { cls: 'r', icon: 'triangle-alert', t: 'Repeat offender', d: (n, w, mine) => `Your block used more electricity per room than the typical block on ${n} of the last ${w} days. ${mine ? '<span style="color:var(--red)">YOUR</span> room in particular has been flagged. ' : ''}Please switch off lights and ACs when you leave the room.` },
     watch: { cls: 'a', icon: 'eye', t: 'Watch', d: (n, w) => `Your block used more electricity per room than the typical block on ${n} of the last ${w} days. Switching off lights and ACs when you leave the room will bring it back to normal.` },
     normal: { cls: 'g', icon: 'leaf', t: 'Normal', d: () => 'Your block is using about what a typical block uses. Keep it up.' },
   };
@@ -39,7 +39,7 @@ window.Student = (function () {
         ${kp('r', 'triangle-alert', nf(waste), 'Electricity wasted', `units, ${nf(used ? 100 * waste / used : 0, 1)}% of what your block used`)}
         ${kp('g', 'indian-rupee', '₹' + nf(waste * rate), 'Potential savings', `${nf(waste)} units × ₹${nf(rate, 2)} if none had been wasted`)}
       </div>
-      ${d.cat && CATS[d.cat] ? `<div class="card glass catcard ${CATS[d.cat].cls}"><h3>${I(CATS[d.cat].icon, 19)}${CATS[d.cat].t}</h3><p class="d" style="margin:0">${CATS[d.cat].d(d.offDays, d.winDays || 30)}</p></div>` : ''}
+      ${d.cat && CATS[d.cat] ? `<div class="card glass catcard ${CATS[d.cat].cls}"><h3>${I(CATS[d.cat].icon, 19)}${CATS[d.cat].t}</h3><p class="d" style="margin:0">${CATS[d.cat].d(d.offDays, d.winDays || 30, !!d.roomFlag)}</p></div>` : ''}
       <div class="card glass"><h3>${I('calendar-days', 19)}Daily wastage</h3><select class="field" id="stu-day" style="max-width:220px" aria-label="Day">${days.map(x => `<option value="${x[0]}" ${x[0] === st.day ? 'selected' : ''}>${x[0]}</option>`).join('')}</select>
         <div class="big2"><b>${nf(dd[2], 1)}</b><span>units wasted on ${dm(dd[0])}</span></div><p class="note">Used ${nf(dd[1], 1)} units that day · rooms occupied about ${dd[3]}% of the time · ₹${nf(dd[2] * rate)} wasted.</p></div>
       <div class="card glass"><h3>${I('chart-column', 19)}Wastage</h3><select class="field" id="stu-mon" style="max-width:220px" aria-label="Month">${months.map(k => `<option value="${k}" ${k === st.month ? 'selected' : ''}>${monLabel(k)}</option>`).join('')}</select>

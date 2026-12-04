@@ -21,7 +21,7 @@ window.App = (function () {
     }
     return { overview: V.overview, alerts: V.alerts, reports: V.reports }[tab]();
   }
-  const ensureFoot = b => { if (b && !b.querySelector(':scope > .sitefoot')) b.insertAdjacentHTML('beforeend', V.sitefoot()); };
+  const ensureFoot = b => { if (b && !b.querySelector(':scope > .sitefoot')) b.insertAdjacentHTML('beforeend', V.sitefoot(false)); };
   function unmountTabs() { window.Wifi.unmount(); window.Energy.unmount(); window.Floors.unmount(); }
   function render(force) {
     const st = S.get(), dark = st.theme === 'dark';
@@ -30,7 +30,7 @@ window.App = (function () {
       const key = ['login', auth.state, auth.err, auth.busy, auth.sel, auth.mode, dark, auth.cfg && auth.cfg.googleClientId, auth.cfg && auth.cfg.devLogin, auth.cfg && auth.cfg.passwordLogin, auth.user && auth.user.email].join('|');
       if (last.key === key && !force) return;
       last = { hdr: '', tabs: '', body: '', key };
-      unmountTabs(); screen.innerHTML = V.login(Object.assign({}, auth, { draft: auth.draft }), dark) + V.sitefoot();
+      unmountTabs(); screen.innerHTML = V.login(Object.assign({}, auth, { draft: auth.draft }), dark) + V.installCorner();
       const rm = $('rm-in'); if (rm) { rm.value = auth.draft; if (!auth.busy) rm.focus(); }
       const pe = $('pw-email'); if (pe) { pe.value = auth.pwEmail || ''; if (!auth.busy) ($('pw-pass') && pe.value ? $('pw-pass') : pe).focus(); }
       return;
@@ -167,7 +167,6 @@ window.App = (function () {
     openSheet(`<h2>${I('settings', 21)}Settings</h2><p class="lead">Twinergy v1.0.0</p>
       <div class="srow"><span>Dark mode<small>Easier on the eyes at night</small></span><button class="sw ${dark ? 'on' : ''}" data-act="theme" role="switch" aria-checked="${dark}" aria-label="Dark mode"></button></div>
       ${auth.user && (auth.user.allowedRoles || []).length > 1 ? `<div class="srow"><span>Switch role<small>Signed in as ${V.esc(st.session ? st.session.role : '')}. You can use Administrator or Student.</small></span><button class="btn ghost sm" data-act="switch">Switch</button></div>` : ''}
-      <div class="srow inst"><span>Install app<small>Open Twinergy in its own window</small></span><button class="btn ghost sm" data-act="install">Install</button></div>
       <div class="srow"><span>Report an issue<small>Write to wifi.administrator@gmail.com in Gmail</small></span><a class="btn ghost sm" href="${V.ISSUE_URL}" target="_blank" rel="noopener noreferrer">Report</a></div>
       ${st.session && st.session.role === 'admin' ? `<div class="srow"><span>Reset demo data<small>Clears alerts on this device</small></span><button class="btn danger sm" data-act="reset">Reset</button></div>` : ''}
       <p class="note" style="margin-top:14px">Made with care for Thapar Institute.</p>`);

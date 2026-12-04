@@ -79,7 +79,7 @@ try:
             a.click('#en-proc'); a.wait_for_function("()=>!document.querySelector('.note.demo') && !document.querySelector('#en-proc').textContent.includes('Processing')", timeout=90000)
             sv2 = a.inner_text('body')
             check(f'{tag}: processing the two files replaces the sample with the real period', 'Random sample data' not in sv2 and 'Data processed' in sv2 and '20/05' in sv2 and '22/05' in sv2, sv2[:700])
-            check(f'{tag}: the footer with Report an issue and Install app is on the page', a.query_selector('.body > .sitefoot a[href^="https://mail.google.com/mail/"]') is not None and a.query_selector('.body > .sitefoot .inst') is not None)
+            check(f'{tag}: the footer has Report an issue, and Install app is only on the sign-in page', a.query_selector('.body > .sitefoot a[href^="https://mail.google.com/mail/"]') is not None and a.query_selector('.body > .sitefoot .inst') is None)
             a.click('[data-act=tab][data-tab=alerts]'); a.wait_for_timeout(500); al = a.inner_text('body')
             check(f'{tag}: alert titles start with Rooms', 'rooms ' not in ' '.join(x for x in al.split('\n') if x.lower().startswith('rooms ')) or all(x.startswith('Rooms ') for x in al.split('\n') if x.lower().startswith('rooms ')), al[:300])
             a.click('[data-act=tab][data-tab=savings]'); a.wait_for_selector('#en-pub')

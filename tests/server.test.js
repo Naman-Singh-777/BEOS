@@ -153,6 +153,18 @@ test('password sign-in: scrypt hashes from the roster, lockout, no account hints
   try { assert.equal((await t.call('GET', '/api/config')).j.passwordLogin, false); const r = await t.call('POST', '/api/auth/password', { body: { email: 'a@thapar.edu', password: 'x' } }); assert.equal(r.s, 503); } finally { await t.close(); }
 });
 
+test('a student gets the own-room flag only when their room looked empty in a repeat offender block', async () => {
+  const t = await boot();
+  try {
+    const adm = await t.admin(), r = results(); r.blocks[0].c = 'repeat'; r.blocks[0].od = 9; r.blocks[1].c = 'watch'; r.blocks[1].od = 3; r.occ = { date: '2026-05-02', rooms: { '101': 3, '102': 80, '109': 2 } };
+    assert.equal((await t.call('POST', '/api/admin/publish', { jar: adm, body: { results: r } })).s, 200);
+    const flag = async (email, room) => (await t.call('GET', '/api/student/block', { jar: await t.student(email, room) })).j.roomFlag;
+    assert.equal(await flag('e1@thapar.edu', '101'), true, 'empty room, repeat block');
+    assert.equal(await flag('e2@thapar.edu', '102'), false, 'occupied room, repeat block');
+    assert.equal(await flag('e3@thapar.edu', '109'), false, 'empty room, but the block is only on watch');
+    assert.equal(await flag('e4@thapar.edu', '110'), false, 'no occupancy figure for the room');
+  } finally { await t.close(); }
+});
 test('behaviour category survives publishing and reaches only that block\'s students', async () => {
   const t = await boot();
   try {

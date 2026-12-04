@@ -11,7 +11,7 @@
  */
 'use strict';
 const http = require('node:http'), fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
-const { createNotifier } = require('./notify.js');
+const { createNotifier, EMPTY_BELOW } = require('./notify.js');
 
 const ROOT = path.join(__dirname, '..');
 const DEFAULT_ADMINS = ['nsingh1_be23@thapar.edu', 'akansal_be23@thapar.edu', 'ananyasingh1852004@gmail.com', 'wifi.administrator@gmail.com'];
@@ -272,7 +272,10 @@ function createApp(opts = {}) {
       only('GET'); const s = needStudent(req); if (!s.user.room) throw new HttpErr(409, 'Enter your room number first.');
       const blk = blockOf(s.user.room), pub = db.published;                                   // the block always comes from the session, never from the request
       const out = { block: { id: blk.id, floor: blk.floor, index: blk.idx, rooms: blk.rooms, nRooms: blk.nRooms }, published: !!pub };
-      if (pub) { const e = pub.blocks.find(x => x.f === blk.floor && x.b === blk.idx); Object.assign(out, { meta: { hostel: pub.hostel, gran: pub.gran, rate: pub.rate, baselineDay: pub.baselineDay, from: pub.from, to: pub.to, demo: pub.demo, publishedAt: pub.publishedAt }, days: e ? e.days : [], cat: e ? e.c || null : null, offDays: e ? e.od || 0 : 0, streak: !!(e && e.ks), winDays: pub.win ? pub.win.days : 30 }); }
+      if (pub) { const e = pub.blocks.find(x => x.f === blk.floor && x.b === blk.idx); Object.assign(out, { meta: { hostel: pub.hostel, gran: pub.gran, rate: pub.rate, baselineDay: pub.baselineDay, from: pub.from, to: pub.to, demo: pub.demo, publishedAt: pub.publishedAt }, days: e ? e.days : [], cat: e ? e.c || null : null, offDays: e ? e.od || 0 : 0, streak: !!(e && e.ks), winDays: pub.win ? pub.win.days : 30 });
+        const pct = pub.occ && pub.occ.rooms ? pub.occ.rooms[s.user.room] : undefined;
+        out.roomFlag = !!(e && e.c === 'repeat' && pct != null && pct < EMPTY_BELOW);          // this student's own room looked empty in the occupancy results while the block is a repeat offender
+      }
       return send(req, res, 200, out);
     }
     if (p === '/api/admin/publish') {
