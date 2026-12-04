@@ -6,6 +6,7 @@ window.Api = (function () {
     let r; try { r = await fetch(path, { method, headers: h, body: b, credentials: 'same-origin', cache: 'no-store' }); } catch (e) { throw Object.assign(new Error('Cannot reach the Twinergy server. Check your connection and try again.'), { status: 0 }); }
     if (raw === false) return r;
     let j = null; try { j = await r.json(); } catch (e) { /* not JSON */ }
+    if (r.status === 401 && !/^\/api\/(auth|me|config)/.test(path)) window.dispatchEvent(new Event('tw:expired'));
     if (!r.ok) throw Object.assign(new Error((j && j.error) || (r.status === 404 ? 'The Twinergy server is not available at this address.' : 'Request failed (' + r.status + ').')), { status: r.status });
     if (j === null) throw Object.assign(new Error('The Twinergy server is not available at this address.'), { status: 404 });
     return j;

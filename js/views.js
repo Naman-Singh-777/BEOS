@@ -13,8 +13,10 @@ window.V = (function () {
   ];
   const brand = () => `<div class="brand"><img class="logo" src="assets/logo.png" alt="CoE DSAI logo"><div><h1>Twinergy</h1><div class="coe">CoE | DSAI</div><div class="tagline">Smart Energy for Smart Campuses</div></div></div>
       <div class="hero glass">${I('leaf', 15)}<h2>Occupancy-Aware Energy Optimization</h2><p>Detect energy waste, reduce costs, and minimize carbon footprint across your campus.</p></div>`;
+  const ISSUE_URL = 'https://mail.google.com/mail/?view=cm&fs=1&to=' + encodeURIComponent('wifi.administrator@gmail.com') + '&su=' + encodeURIComponent('Twinergy issue') + '&body=' + encodeURIComponent('Hello,\n\nI would like to report this issue with Twinergy:\n\n');
+  const sitefoot = () => `<div class="sitefoot"><a href="${ISSUE_URL}" target="_blank" rel="noopener noreferrer">${I('mail', 16)}Report an issue</a><button class="inst" data-act="install">${I('download', 16)}Install app</button></div>`;
   const foot = dark => `<button class="themebtn" data-act="theme">${I(dark ? 'sun' : 'moon', 18)}<span>${dark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}</span></button>
-      <div class="foot">v1.0.0 • Made with ${I('leaf', 14)} for Thapar Institute</div>`;
+      <div class="foot">v1.0.0 • Made with ${I('leaf', 14)} for Thapar Institute</div>${sitefoot()}`;
   function login(a, dark) {
     const err = a.err ? `<div class="err" role="alert">${esc(a.err)}</div>` : '';
     if (a.state === 'loading') return `<div class="login">${brand()}<p class="note" style="text-align:center">Checking your session…</p>${foot(dark)}</div>`;
@@ -27,7 +29,7 @@ window.V = (function () {
         <label class="fl" for="pw-pass">Password</label><input class="field" id="pw-pass" type="password" autocomplete="current-password" maxlength="200">
         ${cfg.passwordLogin ? '' : `<p class="note">Password sign-in will switch on once the institute shares its credentials. Until then, use Google.</p>`}
         <button class="cta" data-act="pwlogin" ${a.busy || !cfg.passwordLogin ? 'disabled' : ''}>${a.busy ? 'Signing in...' : 'Sign in'}</button></div>`;
-      return `<div class="login">${brand()}<div class="lbl">Sign in</div>${pw ? pass : google}
+      return `<div class="login">${brand()}<div class="lbl mid">Sign in</div>${pw ? pass : google}
       <button class="linkbtn alt" data-act="mode" data-mode="${pw ? 'google' : 'password'}">${pw ? 'Use Google instead' : 'Use institute email and password'}</button>
       ${!ready && !cfg.devLogin && !pw ? `<div class="err">Google sign-in is not set up on this server yet.</div>` : ''}${err}
       ${cfg.devLogin ? `<div class="devbox"><b>Local testing only</b><input class="field" id="dev-email" type="email" placeholder="email" autocomplete="off"><button class="btn sm" data-act="devlogin">Sign in without Google</button></div>` : ''}
@@ -129,5 +131,5 @@ window.V = (function () {
       <button class="det" data-act="open-wifi">${I('thermometer', 22)}<span><b>Wi-Fi occupancy</b><small>Floor-by-floor occupancy from the Wi-Fi data</small></span><span class="radio"></span></button>`;
   }
 
-  return { login, header, tabs, overview, alerts, reports, alertCard, esc, num, clock, MSG, ROLES, hostels };
+  return { login, header, tabs, overview, alerts, reports, alertCard, esc, num, clock, MSG, ROLES, hostels, sitefoot, ISSUE_URL };
 })();

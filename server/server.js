@@ -2,7 +2,7 @@
  * No dependencies. Data lives in one JSON file under DATA_DIR (put DATA_DIR on a persistent disk when hosting).
  *   GOOGLE_CLIENT_ID   OAuth client id (public value) used to check Google sign-ins
  *   ADMIN_EMAILS       comma list, defaults to the three administrators
- *   ROSTER_FILE        CSV of the institute's room allocation: name,email,room,password_hash (default server/roster/hostelA-roster.csv)
+ *   ROSTER_FILE        CSV of the institute's room allocation: name,email,roll_number,room,password_hash (roll_number is only for the office to read) (default server/roster/hostelA-roster.csv)
  *   DATA_DIR           where db.json and the floor map are kept (default server/data)
  *   ALLOWED_ORIGINS    optional comma list of extra site addresses allowed to call the API (a front end that proxies /api here)
  *   NODE_ENV=production turns on Secure cookies and disables the dev login
@@ -15,6 +15,7 @@ const { createNotifier } = require('./notify.js');
 
 const ROOT = path.join(__dirname, '..');
 const DEFAULT_ADMINS = ['nsingh1_be23@thapar.edu', 'akansal_be23@thapar.edu', 'ananyasingh1852004@gmail.com', 'wifi.administrator@gmail.com'];
+const ADMIN_NAMES = { 'wifi.administrator@gmail.com': 'Admin' };           // shown at the top left instead of the Google profile name
 const FLOORS = 8, PER_FLOOR = 58, BLOCK = 8, BLOCKS = Math.ceil(PER_FLOOR / BLOCK), MAX_PER_ROOM = 4;
 const STATIC_OK = new Set(['index.html', 'manifest.webmanifest', 'sw.js', 'css', 'js', 'vendor', 'fonts', 'assets', 'models', 'sample-data']);
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.webmanifest': 'application/manifest+json',
@@ -179,7 +180,7 @@ function createApp(opts = {}) {
     email = norm(email); if (!/^[^@\s]{1,64}@[^@\s]{1,255}$/.test(email) || email.length > 254) throw new HttpErr(400, 'Invalid email.');
     if (!eligible(email)) throw new HttpErr(403, emailDomain(email) === DOMAIN ? 'Your email is not on the hostel room allocation list. Contact the hostel office.' : 'Only @thapar.edu accounts can sign in.');
     const r = roster.map.get(email), u = db.users[email] || (db.users[email] = { email, name: '', created: Date.now() });
-    u.name = String(r ? r.name : name || u.name || email.split('@')[0]).slice(0, 80); u.lastLogin = Date.now();
+    u.name = String(ADMIN_NAMES[email] || (r ? r.name : name || u.name || email.split('@')[0])).slice(0, 80); u.lastLogin = Date.now();
     if (r) u.room = r.room;                                                                    // the official allocation always wins over anything stored earlier
     if (isAdmin(email)) u.role = u.role === 'admin' ? 'admin' : null; else u.role = 'student';
     newSession(req, res, email); return u;

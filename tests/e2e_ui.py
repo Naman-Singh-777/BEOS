@@ -15,6 +15,15 @@ s = socket.socket(); s.bind(('127.0.0.1', 0)); port = s.getsockname()[1]; s.clos
 tmp = tempfile.mkdtemp(); png(tmp + '/map.png')
 pwhash = subprocess.check_output(['node', 'tools/hash_password.js', PW], cwd=ROOT).decode().strip()
 open(tmp + '/roster.csv', 'w').write('name,email,room,password_hash\n' + ''.join(f'Test {t},{t}.{STU},755,{pwhash}\n' for t in ('desktop', 'mobile')) + 'Other Student,other@thapar.edu,101,\n')
+import datetime, random
+random.seed(5)
+with open(tmp + '/wifi.csv', 'w') as f:
+    f.write('Timestamp,Room,RSSI_dBm\n')
+    for day in (20, 21, 22):
+        for room in range(101, 117):
+            for k in range(0, 288, 2):
+                t = datetime.datetime(2026, 5, day) + datetime.timedelta(minutes=5 * k)
+                f.write(f'{t:%Y-%m-%d %H:%M:%S},{room},{random.randint(-80, -45) if (k // 36 + room) % 3 else ""}\n')
 srv = subprocess.Popen(['node', 'server/server.js'], cwd=ROOT, env={**os.environ, 'PORT': str(port), 'DEV_LOGIN': '1', 'DATA_DIR': tmp + '/data', 'ROSTER_FILE': tmp + '/roster.csv', 'NODE_ENV': 'development'}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 URL = f'http://127.0.0.1:{port}/'; time.sleep(1.5)
 def login(b, email, vp):
@@ -24,6 +33,11 @@ def login(b, email, vp):
 try:
     with sync_playwright() as p:
         b = p.chromium.launch()
+        lp = b.new_context(bypass_csp=True, viewport={'width': 390, 'height': 800}).new_page(); lp.goto(URL); lp.wait_for_selector('.google')
+        g = lp.evaluate("()=>{const r=s=>document.querySelector(s).getBoundingClientRect();return {above:r('.lbl.mid').top-r('.hero').bottom,below:r('.google').top-r('.lbl.mid').bottom}}")
+        check('login: Sign in sits evenly between the white box and Continue with Google', abs(g['above'] - g['below']) < 3, g)
+        check('login: footer has Report an issue (Gmail) and Install app on the right', lp.query_selector('.sitefoot a[href^="https://mail.google.com/mail/"][href*="wifi.administrator"]') is not None and lp.query_selector('.sitefoot .inst') is not None)
+        lp.close()
         for tag, vp in [('desktop', {'width': 1280, 'height': 900}), ('mobile', {'width': 390, 'height': 800})]:
             # ---- admin
             a = login(b, ADMIN, vp); a.wait_for_selector('.role,.tabs')
@@ -57,6 +71,18 @@ try:
             check(f'{tag}: savings has one bill input, no reminders card and no day-by-day download', 'Block-level bill' not in sv and 'Reminder emails' not in sv and 'day-by-day CSV' not in sv and 'Room baseline' not in sv, sv[:900])
             check(f'{tag}: savings explains the baseline from the bill', 'How much can one room use?' in sv and 'worked out from your bill' in sv and 'Does the bill follow' not in sv, sv[:900])
             check(f'{tag}: savings has the three behaviour categories', all(x in sv for x in ['Repeat offenders', 'Watch', 'Normal']))
+            check(f'{tag}: Process data starts greyed out and the page says the data is random samples', a.is_disabled('#en-proc') and 'Random sample data' in sv, sv[:400])
+            a.set_input_files('#f-wifi', tmp + '/wifi.csv'); a.wait_for_timeout(300)
+            check(f'{tag}: Process data stays greyed with only the Wi-Fi file', a.is_disabled('#en-proc'))
+            a.set_input_files('#f-bill', ROOT + '/sample-data/hostelA_May2026_block_bill_detail.csv'); a.wait_for_timeout(300)
+            check(f'{tag}: Process data turns on once both files are added, one file per box', not a.is_disabled('#en-proc') and a.get_attribute('#f-wifi', 'multiple') is None and a.get_attribute('#f-bill', 'multiple') is None)
+            a.click('#en-proc'); a.wait_for_function("()=>!document.querySelector('.note.demo') && !document.querySelector('#en-proc').textContent.includes('Processing')", timeout=90000)
+            sv2 = a.inner_text('body')
+            check(f'{tag}: processing the two files replaces the sample with the real period', 'Random sample data' not in sv2 and 'Data processed' in sv2 and '20/05' in sv2 and '22/05' in sv2, sv2[:700])
+            check(f'{tag}: the footer with Report an issue and Install app is on the page', a.query_selector('.body > .sitefoot a[href^="https://mail.google.com/mail/"]') is not None and a.query_selector('.body > .sitefoot .inst') is not None)
+            a.click('[data-act=tab][data-tab=alerts]'); a.wait_for_timeout(500); al = a.inner_text('body')
+            check(f'{tag}: alert titles start with Rooms', 'rooms ' not in ' '.join(x for x in al.split('\n') if x.lower().startswith('rooms ')) or all(x.startswith('Rooms ') for x in al.split('\n') if x.lower().startswith('rooms ')), al[:300])
+            a.click('[data-act=tab][data-tab=savings]'); a.wait_for_selector('#en-pub')
             a.evaluate("()=>document.querySelectorAll('#en-fm details.grp')[0].open=true"); a.wait_for_timeout(300)
             check(f'{tag}: opening a group shows its category and the room table', a.query_selector('#en-fm .catbox') is not None and a.query_selector('#en-fm .rt-h') is not None)
             check(f'{tag}: no horizontal scroll (savings)', not a.evaluate("()=>document.documentElement.scrollWidth>innerWidth"))

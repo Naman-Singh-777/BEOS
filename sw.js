@@ -1,9 +1,9 @@
 /* Twinergy service worker: keeps the app working offline. Bump VERSION when files change. */
-const VERSION = 'twinergy-v14';
+const VERSION = 'twinergy-v15';
 const CORE = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/icons.js', 'js/config.js', 'js/engine.js', 'js/model.js', 'js/store.js', 'js/compute.js', 'js/worker.js', 'js/api.js',
-  'js/views.js', 'js/student.js', 'js/floors.js', 'js/boot.js', 'js/wifi.js', 'js/offenders.js', 'js/energy.js', 'js/app.js', 'vendor/xlsx.mini.min.js',
+  'js/views.js', 'js/student.js', 'js/floors.js', 'js/boot.js', 'js/wifi.js', 'js/offenders.js', 'js/synth.js', 'js/energy.js', 'js/app.js', 'vendor/xlsx.mini.min.js',
   'fonts/roboto-latin-400-normal.woff2', 'fonts/roboto-latin-500-normal.woff2', 'fonts/roboto-latin-700-normal.woff2',
   'assets/bg.jpg', 'assets/hostel_floor_layout_sharp.png', 'assets/logo.png', 'assets/icons/icon-192.png', 'assets/icons/icon-512.png', 'assets/icons/apple-touch-icon.png',
   'sample-data/sample_rssi.xlsx', 'sample-data/hostelA_May2026_block_bill_detail.csv', 'models/model.json',

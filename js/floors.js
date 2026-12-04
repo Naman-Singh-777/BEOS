@@ -31,7 +31,7 @@ window.Floors = (function () {
     let z = 100; el.innerHTML = mapHtml(z);
     el.onclick = e => { const b = e.target.closest('[data-z]'); if (!b) return; z = zoomTo(z, b.dataset.z); el.querySelector('.z-img').style.width = z + '%'; el.querySelector('.z-l').textContent = z + '%'; };
   }
-  function mount(el) { unmount(); root = el; el.onclick = onClick; zoom = 100; issues = { list: null, err: '' }; draw(); loadAll(); }
+  function mount(el) { unmount(); el.innerHTML = '<div class="flw"></div>'; root = el.firstChild; root.onclick = onClick; zoom = 100; issues = { list: null, err: '' }; draw(); loadAll(); }
   function unmount() { if (root) root.onclick = null; root = null; }
   return { mount, unmount, viewer, refresh: () => { if (root) loadAll(); } };
 })();

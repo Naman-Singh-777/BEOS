@@ -16,10 +16,12 @@ Students see only their own block of 8 rooms: electricity used, wastage, potenti
 
 Administrators get Overview, Wi-Fi, Savings, Floors, Alerts and Reports.
 
-- Savings: load the Wi-Fi occupancy file and the electricity bill, check the results, and press Publish to students. A bill with one row per block per day (Date, Block, Room_Count, Units_Consumed_kWh) gives the daily hostel total and the Normal, Watch and Repeat offender labels from the same file. The page lists every block with its rooms and status, and offers the block table and the over-limit days as CSV.
+- Savings: it opens with random sample data so the page is never empty. Add one Wi-Fi occupancy file and one electricity bill, press Process data (it stays grey until both are in), check the results, and press Publish to students. Each box takes one file and a new file replaces the old one. A bill with one row per block per day (Date, Block, Room_Count, Units_Consumed_kWh) gives the daily hostel total and the Normal, Watch and Repeat offender labels from the same file. The page lists every block with its rooms and status, and offers the block table and the over-limit days as CSV.
 - Floors: inspect a floor, report an issue, open the routes sheet and the hostel layout image.
 - Alerts: acknowledge and resolve.
 - Wi-Fi: a monitor for every room.
+
+Every page ends with a footer: Report an issue opens a Gmail message to wifi.administrator@gmail.com, and Install app sits on the right. Settings has the same two buttons.
 
 Twinergy is also an installable app. In Chrome or Edge use the install icon in the address bar. On a phone use Add to Home Screen. It keeps working offline for the pages it has already loaded.
 
@@ -70,18 +72,19 @@ The Render free plan sleeps when idle, and a sleeping server cannot run its own 
 ## Rooms, sign-in and roles
 
 - Rooms are numbered `FRR`: floor 1 to 8, room 01 to 58. Rooms 1 to 8 are Block 1, 9 to 16 Block 2, and so on. Room 755 is Floor 7, Block 7. Rooms 57 and 58 form a block of 2.
-- Students sign in with a `@thapar.edu` address that is on the allocation list. The room comes from the list, so a student cannot pick or change it.
-- Administrators are the listed emails only: nsingh1_be23@thapar.edu, akansal_be23@thapar.edu, ananyasingh1852004@gmail.com and wifi.administrator@gmail.com (the office mailbox that sends the reminders). They do not need a `@thapar.edu` address. They can sit on the allocation list under any domain, and then they preview the student screen for that room.
+- Students sign in with a `@thapar.edu` address that is on the allocation list. The address is the first initial and the full surname, then `_be23` (for example `akansal_be23`). When two students share an initial and surname, the first keeps the plain form and the next ones get 1, 2 and so on in roll number order. The room comes from the list, so a student cannot pick or change it.
+- The allocation list also has a `roll_number` column (`1023xxxxx`). The app never reads it. It is there for the office.
+- Administrators are the listed emails only: nsingh1_be23@thapar.edu (Naman Singh), akansal_be23@thapar.edu (Abhishek Kansal), ananyasingh1852004@gmail.com and wifi.administrator@gmail.com (the office mailbox that sends the reminders, shown as Admin). They do not need a `@thapar.edu` address. They can sit on the allocation list under any domain, and then they preview the student screen for that room.
 - Test rooms: akansal_be23 has room 334, an empty room in a Repeat offender block. nsingh1_be23 has room 108, in a Normal block. ananyasingh1852004 has room 224, an occupied room in a Watch block.
 - Passwords are stored only as scrypt hashes in `server/roster/hostelA-roster.csv`. Five wrong passwords lock the account for 15 minutes.
-- `node tools/make_credentials.js <file.csv>` gives each roster row a random password, writes the hashes into the roster and the plain passwords into a separate file. Keep that file out of git and outside this folder.
+- `node tools/make_credentials.js <file.csv>` gives each roster row a random password, writes the hashes into the roster and the plain passwords (with the roll numbers) into a separate file. Keep that file out of git and outside this folder.
 - Sessions use an HttpOnly, SameSite=Strict cookie, expire after 2 hours idle, and changing requests need an `X-Twinergy` header and a matching Origin. Sign-in is rate limited and there is a strict Content-Security-Policy.
 - The hostel layout image is `assets/hostel_floor_layout_sharp.png`. The Floors tab and the routes sheet open it with zoom.
 - Publishing sends the server only per-block daily figures, each block's status and the latest room occupancy. Students never receive occupancy for other rooms.
 
 ## Data files
 
-`sample-data/hostelA_May2026_block_bill_detail.csv` is the electricity bill for May 2026, one row per block per day. `sample-data/demo-hostelA.json` holds the Wi-Fi occupancy windows that the Savings tab loads for the demo. You can drop in new files on the Savings tab.
+`sample-data/hostelA_May2026_block_bill_detail.csv` is the electricity bill for May 2026, one row per block per day. `sample-data/demo-hostelA.json` is a saved result that the tests use. The Savings tab makes its own random sample in `js/synth.js` on every load, until you add your files.
 
 The Wi-Fi file needs a header row. Column names are matched loosely.
 

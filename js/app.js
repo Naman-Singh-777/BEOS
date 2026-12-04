@@ -21,6 +21,7 @@ window.App = (function () {
     }
     return { overview: V.overview, alerts: V.alerts, reports: V.reports }[tab]();
   }
+  const ensureFoot = b => { if (b && !b.querySelector(':scope > .sitefoot')) b.insertAdjacentHTML('beforeend', V.sitefoot()); };
   function unmountTabs() { window.Wifi.unmount(); window.Energy.unmount(); window.Floors.unmount(); }
   function render(force) {
     const st = S.get(), dark = st.theme === 'dark';
@@ -45,7 +46,7 @@ window.App = (function () {
     if (role === 'admin') { const t = V.tabs(tab); if (t !== last.tabs) { $('tabs').innerHTML = t; last.tabs = t; const on = $('tabs').querySelector('.on'); if (on) on.scrollIntoView({ inline: 'center', block: 'nearest' }); } }
     const body = $('body');
     const live = { wifi: window.Wifi, savings: window.Energy, floors: window.Floors }[tab];       // tabs that run their own live view
-    if (live) { if (last.body !== tab) { unmountTabs(); live.mount(body); last.body = tab; body.scrollTop = 0; } return; }
+    if (live) { if (last.body !== tab) { unmountTabs(); live.mount(body); last.body = tab; body.scrollTop = 0; } ensureFoot(body); return; }
     unmountTabs();
     const html = bodyHtml(role, tab), id = role + tab;
     if (html !== last.body || last.id !== id) {
@@ -54,6 +55,7 @@ window.App = (function () {
       body.querySelectorAll('.al').forEach(el => { if (!seen.has(el.dataset.id)) { el.classList.add('fresh'); } });
       body.querySelectorAll('.al').forEach(el => seen.add(el.dataset.id));
     }
+    ensureFoot(body);
   }
   function setTab(t) { S.set({ tab: t }); last.body = ''; last.id = ''; render(); }
 
@@ -165,7 +167,8 @@ window.App = (function () {
     openSheet(`<h2>${I('settings', 21)}Settings</h2><p class="lead">Twinergy v1.0.0</p>
       <div class="srow"><span>Dark mode<small>Easier on the eyes at night</small></span><button class="sw ${dark ? 'on' : ''}" data-act="theme" role="switch" aria-checked="${dark}" aria-label="Dark mode"></button></div>
       ${auth.user && (auth.user.allowedRoles || []).length > 1 ? `<div class="srow"><span>Switch role<small>Signed in as ${V.esc(st.session ? st.session.role : '')}. You can use Administrator or Student.</small></span><button class="btn ghost sm" data-act="switch">Switch</button></div>` : ''}
-      ${installEv ? `<div class="srow"><span>Install app<small>Open Twinergy in its own window</small></span><button class="btn ghost sm" data-act="install">Install</button></div>` : ''}
+      <div class="srow inst"><span>Install app<small>Open Twinergy in its own window</small></span><button class="btn ghost sm" data-act="install">Install</button></div>
+      <div class="srow"><span>Report an issue<small>Write to wifi.administrator@gmail.com in Gmail</small></span><a class="btn ghost sm" href="${V.ISSUE_URL}" target="_blank" rel="noopener noreferrer">Report</a></div>
       ${st.session && st.session.role === 'admin' ? `<div class="srow"><span>Reset demo data<small>Clears alerts on this device</small></span><button class="btn danger sm" data-act="reset">Reset</button></div>` : ''}
       <p class="note" style="margin-top:14px">Made with care for Thapar Institute.</p>`);
   }
@@ -211,7 +214,7 @@ window.App = (function () {
     else if (act === 'report') downloadReport();
     else if (act === 'qa') sheetFor(el.dataset.q);
     else if (act === 'settings') settingsSheet();
-    else if (act === 'install') { if (installEv) { installEv.prompt(); installEv = null; closeSheet(); } }
+    else if (act === 'install') { if (installEv) { installEv.prompt(); installEv = null; closeSheet(); } else toast(/iphone|ipad|ipod/i.test(navigator.userAgent) ? 'Tap Share, then Add to Home Screen' : 'Open your browser menu and choose Install app'); }
     else if (act === 'reset') { S.reset(); seen = new Set(); last.body = ''; last.hdr = ''; last.tabs = ''; render(); closeSheet(); toast('Demo data reset'); }
   });
   phone.addEventListener('input', e => { if (e.target.id === 'pw-email') auth.pwEmail = e.target.value; });
@@ -227,6 +230,8 @@ window.App = (function () {
     const t = TABS[+e.key - 1];
     if (t) { if (t !== st.tab) setTab(t); closeSheet(); }
   });
+  window.addEventListener('tw:expired', () => { if (S.get().session) leave('Your session ended. Please sign in again.'); });
+  if (matchMedia('(display-mode: standalone)').matches || navigator.standalone) document.documentElement.classList.add('standalone');
   let installEv = null;
   window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEv = e; });
   window.addEventListener('appinstalled', () => { installEv = null; toast('Twinergy installed'); closeSheet(); });

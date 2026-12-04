@@ -99,10 +99,21 @@ test('the shipped roster: 2 per room 101-858, students on thapar.edu, the three 
   const { loadRoster, DEFAULT_ADMINS } = require('../server/server.js'), r = loadRoster(fs.readFileSync(path.join(__dirname, '..', 'server', 'roster', 'hostelA-roster.csv'), 'utf8'), DEFAULT_ADMINS);
   assert.equal(r.skipped.length, 0); assert.equal(r.map.size, 928); const per = {}; for (const v of r.map.values()) per[v.room] = (per[v.room] || 0) + 1;
   assert.equal(Object.keys(per).length, 464); assert.ok(Object.values(per).every(n => n === 2)); assert.equal(Math.min(...Object.keys(per)), 101); assert.equal(Math.max(...Object.keys(per)), 858);
-  for (const [e, v] of r.map) { assert.ok(DEFAULT_ADMINS.includes(e) || /^[a-z]+@thapar\.edu$/.test(e), e); assert.match(v.hash, /^scrypt\$[0-9a-f]{32}\$[0-9a-f]{64}$/, 'only hashes are committed: ' + e); }
+  for (const [e, v] of r.map) { assert.ok(DEFAULT_ADMINS.includes(e) || /^[a-z]+\d*_be23@thapar\.edu$/.test(e), e); assert.match(v.hash, /^scrypt\$[0-9a-f]{32}\$[0-9a-f]{64}$/, 'only hashes are committed: ' + e); }
   assert.equal(new Set([...r.map.values()].map(v => v.hash)).size, 928, 'every password is different');
   assert.deepEqual(DEFAULT_ADMINS.slice(0, 3).map(e => r.map.get(e).room), ['108', '334', '224']); assert.ok(DEFAULT_ADMINS.includes('wifi.administrator@gmail.com'), 'the office mailbox is an administrator'); assert.equal(r.map.has('wifi.administrator@gmail.com'), false);
   assert.equal(JSON.stringify([...r.map.values()]).match(/password"/g), null);
+  assert.deepEqual(['akansal_be23@thapar.edu', 'nsingh1_be23@thapar.edu', 'ananyasingh1852004@gmail.com'].map(e => r.map.get(e).name), ['Abhishek Kansal', 'Naman Singh', 'Ananya Singh']);
+});
+test('roster emails are first initial + surname, numbered in roll order when two people share them; roll numbers are 1023xxxxx', () => {
+  const rows = fs.readFileSync(path.join(__dirname, '..', 'server', 'roster', 'hostelA-roster.csv'), 'utf8').trim().split('\n').slice(1).map(l => l.split(','));
+  const st = rows.filter(c => c[1].endsWith('@thapar.edu')).sort((a, b) => (a[2] < b[2] ? -1 : 1)), seen = {};
+  for (const [name, email, roll] of st) { assert.match(roll, /^1023\d{5}$/); const w = name.toLowerCase().split(' '), base = w[0][0] + w[w.length - 1], n = seen[base] = (seen[base] == null ? 0 : seen[base] + 1); assert.equal(email, `${base}${n || ''}_be23@thapar.edu`, name); }
+  assert.equal(new Set(rows.map(c => c[2])).size, rows.length, 'roll numbers are unique');
+});
+test('the office mailbox shows as Admin', async () => {
+  const t = await boot();
+  try { const jar = await t.as('wifi.administrator@gmail.com'); const me = await t.call('GET', '/api/me', { jar }); assert.equal(me.j.user.name, 'Admin'); assert.equal(me.j.user.allowedRole, 'admin'); } finally { await t.close(); }
 });
 test('administrators may sit in the roster with any email domain, other students may not', () => {
   const { loadRoster } = require('../server/server.js'), rows = [{ name: 'A', email: 'ad@gmail.com', room: '101', password_hash: '' }, { name: 'B', email: 'st@gmail.com', room: '101', password_hash: '' }, { name: 'C', email: 'ok@thapar.edu', room: '102', password_hash: '' }];

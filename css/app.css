@@ -582,3 +582,19 @@ details.grp .gs { font-weight: 500; color: var(--muted); font-size: 12.5px; } de
 .grpgrid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); align-items: start; }
 .grpgrid > .grp { margin: 0; }
 .thd { display: block; font-weight: 500; font-size: 12px; color: var(--muted); }
+
+/* process button, synthetic-data note, sign-in label spacing, site footer */
+.procbar { display: grid; gap: 6px; margin: 4px 0 14px; } .procbar .cta { margin-top: 0; width: 100%; } .procbar .note { text-align: center; margin: 0; }
+.note.demo { display: flex; gap: 8px; align-items: flex-start; margin: 4px 0 12px; } .note.demo svg { flex: none; margin-top: 2px; }
+.lbl.mid { margin: 18px 0; } .lbl.mid + .google { margin-top: 0; }
+.sitefoot { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 18px; padding: 10px 2px 2px; font-size: 13px; }
+.sitefoot a, .sitefoot button { color: var(--teal); font-weight: 600; font-size: 13px; display: inline-flex; align-items: center; gap: 6px; text-decoration: none; padding: 6px 4px; }
+.sitefoot a:hover, .sitefoot button:hover { text-decoration: underline; }
+.login .sitefoot { margin-top: 6px; }
+@media (display-mode: standalone) { .sitefoot .inst { display: none; } }
+.standalone .sitefoot .inst { display: none; }
+.body > .sitefoot { margin: 22px 0 0; padding-bottom: 78px; }
+.standalone .srow.inst { display: none; }
+.flw { display: contents; }
+.body > .sitefoot { grid-column: 1 / -1; }
+@media (max-width: 899px) { .login .sitefoot { padding-right: 62px; } }

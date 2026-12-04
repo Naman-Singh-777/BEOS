@@ -19,11 +19,11 @@ const cell = v => (/[",\n\r]/.test(v) ? '"' + String(v).replace(/"/g, '""') + '"
 (async () => {
   const rows = parseCsv(fs.readFileSync(rosterFile, 'utf8').replace(/^﻿/, '')), head = rows.shift().map(h => h.trim().toLowerCase());
   const col = k => head.indexOf(k); if (['name', 'email', 'room', 'password_hash'].some(k => col(k) < 0)) throw new Error('The roster needs the columns name, email, room, password_hash.');
-  const creds = [['name', 'email', 'room', 'block', 'password', 'role']]; let made = 0;
+  const rc = col('roll_number'), creds = [['name', 'email'].concat(rc >= 0 ? ['roll_number'] : [], ['room', 'block', 'password', 'role'])]; let made = 0;
   for (const r of rows) {
     if (r[col('password_hash')] && !flag('--all')) continue;
     const pw = makePassword(), blk = blockOf(r[col('room')]); r[col('password_hash')] = await hashPassword(pw); made++;
-    creds.push([r[col('name')], r[col('email')], r[col('room')], blk ? `${blk.id.replace('B', '-B')} (rooms ${blk.rooms.replace('–', '-')})` : '', pw, DEFAULT_ADMINS.includes(r[col('email')].toLowerCase()) ? 'administrator' : 'student']);
+    creds.push([r[col('name')], r[col('email')]].concat(rc >= 0 ? [r[rc]] : [], [r[col('room')], blk ? `${blk.id.replace('B', '-B')} (rooms ${blk.rooms.replace('–', '-')})` : '', pw, DEFAULT_ADMINS.includes(r[col('email')].toLowerCase()) ? 'administrator' : 'student']));
   }
   fs.writeFileSync(rosterFile, [head.map(cell).join(',')].concat(rows.map(r => r.map(cell).join(','))).join('\n') + '\n');
   if (made) fs.writeFileSync(outFile, creds.map(r => r.map(cell).join(',')).join('\n') + '\n', { mode: 0o600 });

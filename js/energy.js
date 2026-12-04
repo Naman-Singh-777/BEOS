@@ -3,7 +3,7 @@
 window.Energy = (function () {
   const S = window.Store, C = window.CFG, I = window.icon, V = window.V;
   const esc = V.esc;
-  const st = { blk: null, blkName: '', off: null, cap: null, wifi: null, wifiName: '', bill: null, billName: '', pick: {}, res: null, busy: '', err: '', paste: '', pasteOpen: false, day: '', mapFloor: 1, pub: { busy: false, msg: '', err: '' } };
+  const st = { blk: null, blkName: '', off: null, cap: null, wifi: null, wifiName: '', wifiFile: null, bill: null, billName: '', billFile: null, billText: '', dirty: false, pick: {}, res: null, busy: '', err: '', paste: '', pasteOpen: false, day: '', mapFloor: 1, pub: { busy: false, msg: '', err: '' } };
   let root = null, scroller = null;
 
   /* ---------- value parsing ---------- */
@@ -388,7 +388,7 @@ window.Energy = (function () {
   function billInfo() {
     const paste = `<details class="dt" ${st.pasteOpen ? 'open' : ''}><summary>Or type / paste the units</summary><p class="note">One line per day (or per month): the date, then the units. A third number is read as the amount in ₹.</p>
       <textarea class="field" id="en-paste" rows="6" spellcheck="false" placeholder="1-May-2026\t4260&#10;2-May-2026\t4500&#10;3-May-2026\t4820">${esc(st.paste)}</textarea>
-      <div class="btnrow"><button class="btn" id="en-pu">${I('circle-check', 15)}Use these numbers</button><button class="btn ghost" id="en-sm">${I('file-spreadsheet', 15)}Try the sample bill</button></div></details>`;
+      <div class="btnrow"><button class="btn" id="en-pu">${I('circle-check', 15)}Use these numbers</button></div></details>`;
     if (!st.bill) return paste;
     const b = st.bill.parsed, t = st.bill.table, heads = t.heads, blkNote = b.recs ? `<p class="note">Block bill: ${nf(b.off.summary.total)} blocks. The labels below come from this same file.</p>` : '', sel = (k, v) => `<select class="field" data-pk="${k}">${heads.map(h => `<option ${h === v ? 'selected' : ''}>${esc(h)}</option>`).join('')}</select>`;
     if (b.recs) return `<div class="note" style="margin-top:12px"><b>${b.days.length} days</b> read (${b.days[0]} to ${b.days[b.days.length - 1]}), ${nf(b.total)} units in total · one row per block per day</div>${blkNote}${paste}`;
@@ -430,7 +430,7 @@ window.Energy = (function () {
     const r = st.res; if (!r) return '';
     const t = r.t, u = unit(r), blocks = r.entries.filter(e => e.waste > 0).sort((a, b) => b.waste - a.waste).slice(0, 10), fmax = Math.max(...r.floors.map(f => f.waste), 1);
     const mf = Math.min(r.floorsN, Math.max(1, st.mapFloor || 1)), day = d => r.days.find(x => x.date === d) || r.days[0], sd = st.day && r.days.some(x => x.date === st.day) ? st.day : r.worstDay;
-    const demoTag = '';
+    const demoTag = r.demo ? `<p class="note demo">${I('flask-conical', 15)}Random sample data, made up for this preview. Add your Wi-Fi file and bill above and press Process data to see your own results.</p>` : '';
     return `${demoTag}<div class="rhd"><h2 class="h2 sm">${I('indian-rupee', 20)}Savings report</h2><span class="tag occ">${esc(r.hostel)} · ${md(r.cols.from)} to ${md(r.cols.to)} · ${r.gran === 'month' ? 'monthly' : 'daily'} bill</span></div>
       ${pubBar()}
       <div class="kpis">${kpi('g', 'indian-rupee', '₹' + nf(t.rupeesPer), `Could be saved per ${u}`, `₹${nf(t.rupees)} over ${t.nDays} days · ${nf(t.pct, 1)}% of the bill`)}
@@ -473,13 +473,17 @@ window.Energy = (function () {
       <div class="btnrow"><button class="btn" id="en-offcsv">${I('download', 15)}Download the block table</button><button class="btn ghost" id="en-capcsv">${I('download', 15)}Download the over-limit days</button></div></div>`;
   }
 
+  function procBar() {
+    const ok = canProcess(), done = st.wifi && !st.dirty, need = !st.wifiFile && !(st.billFile || st.billText) ? 'Add both files to continue' : !st.wifiFile ? 'Add the Wi-Fi file to continue' : !(st.billFile || st.billText) ? 'Add the electricity bill to continue' : '';
+    return `<div class="procbar"><button class="cta" id="en-proc" ${ok ? '' : 'disabled'}>${st.busy ? 'Processing…' : done ? 'Data processed' : 'Process data'}</button>${need ? `<small class="note">${need}</small>` : ''}</div>`;
+  }
   function page() {
     const hint = st.err ? `<div class="err">${esc(st.err)}</div>` : st.busy ? `<p class="note">${esc(st.busy)}</p>` : '';
-    return `<div class="intro glass"><b>${I('indian-rupee', 18)}Electricity savings · Hostel A</b><span>Add the Wi-Fi occupancy file and the hostel's electricity bill (daily or monthly). Twinergy shows how much electricity went to empty rooms, and what it cost.</span></div>
+    return `<div class="intro glass"><b>${I('indian-rupee', 18)}Electricity savings · Hostel A</b><span>Add one Wi-Fi occupancy file and one electricity bill (daily or monthly), then press Process data. Until then the page shows random sample data.</span></div>
       ${controls()}
-      ${dropCard('wifi', 'wifi', '1 · Wi-Fi occupancy data', 'Raw polls (Timestamp, Room, RSSI…) or a window-features file with one row per room per 5-minute window.', st.wifi ? `${st.wifiName} · ${st.wifi.summary.rooms} rooms · ${st.wifi.summary.windows.toLocaleString()} windows` : '', '', ['.xlsx,.xls,.csv,text/csv', '.xlsx · .xls · .csv'])}
-      ${dropCard('bill', 'file-spreadsheet', '2 · Electricity bill', 'Units for the whole hostel, per day or per month, from a CSV, Excel or PDF bill, or typed in below. A bill with one row per block per day (Date, Block, Room_Count, Units_Consumed_kWh) also gives the Normal, Watch and Repeat offender labels.', st.bill ? `${st.billName} · ${st.bill.parsed.days.length} days` : '', billInfo(), ['.xlsx,.xls,.csv,.pdf,text/csv,application/pdf', '.csv · .xlsx · .xls · .pdf'])}
-      ${hint}${offCard()}<div id="en-out">${results()}</div>`;
+      ${dropCard('wifi', 'wifi', '1 · Wi-Fi occupancy data', 'Raw polls (Timestamp, Room, RSSI…) or a window-features file with one row per room per 5-minute window.', st.wifi ? `${st.wifiName} · ${st.wifi.summary.rooms} rooms · ${st.wifi.summary.windows.toLocaleString()} windows` : st.wifiName, '', ['.xlsx,.xls,.csv,text/csv', '.xlsx · .xls · .csv'])}
+      ${dropCard('bill', 'file-spreadsheet', '2 · Electricity bill', 'Units for the whole hostel, per day or per month, from a CSV, Excel or PDF bill, or typed in below. A bill with one row per block per day (Date, Block, Room_Count, Units_Consumed_kWh) also gives the Normal, Watch and Repeat offender labels.', st.bill ? `${st.billName} · ${st.bill.parsed.days.length} days` : st.billName, billInfo(), ['.xlsx,.xls,.csv,.pdf,text/csv,application/pdf', '.csv · .xlsx · .xls · .pdf'])}
+      ${procBar()}${hint}${offCard()}<div id="en-out">${results()}</div>`;
   }
 
   /* ---------- summary for the other tabs ---------- */
@@ -493,18 +497,19 @@ window.Energy = (function () {
   function publish(r) {
     const x = summary(r); S.setSavings(x);
     const L = window.locateRoom, list = r.entries.filter(e => e.flag).sort((a, b) => b.waste - a.waste).slice(0, 16).map(e0 => { const e = { label: e0.label, first: e0.first, flagDays: e0.flagDays, days: e0.days, emptyH: e0.emptyH, units: e0.waste, rupees: e0.rupees, occ: e0.meanOcc }, loc = L(String(e.first));
-      return { id: 'sv-' + e.label, room: e.label.replace(/^Floor \d · /, ''), building: C.HOSTEL_A.name, floor: loc.floor, status: 'pending', createdAt: Date.now(), source: 'savings',
+      return { id: 'sv-' + e.label, room: e.label.replace(/^Floor \d · /, '').replace(/^./, c => c.toUpperCase()), building: C.HOSTEL_A.name, floor: loc.floor, status: 'pending', createdAt: Date.now(), source: 'savings',
         msg: `On ${e.flagDays} of ${e.days} days the hostel's bill stayed high while these rooms were mostly empty (about ${nf(e.emptyH, 1)} h a day on average). About ${nf(e.units)} units (₹${nf(e.rupees)}) cannot be explained by anyone being in the rooms.`, wifi: `${nf(100 * e.occ)}% occupied on average · ${x.from} to ${x.to}` }; });
     S.setSavingsAlerts(list);
   }
+  /** random synthetic sample, shown until the person adds their own Wi-Fi file and bill and presses Process data */
   async function ensureDemo() {
     if (st.res) return;
     try {
-      const r = await (await fetch('sample-data/demo-hostelA.json')).json(); if (st.res || r.v !== 2) return;
-      r.demo = true; st.res = classify(r);
-      if (!st.off) { try { useBlockBill(await (await fetch('sample-data/hostelA_May2026_block_bill_detail.csv')).text(), 'hostelA_May2026_block_bill_detail.csv'); } catch (e) { /* labels need the block bill */ } }
-      applyOff(st.res); const cur = S.get().savings; if (!cur || cur.demo) publish(r);
-    } catch (e) { /* demo is optional */ }
+      const syn = window.Synth.make(), parsed = readBill(syn.table, {});
+      st.blk = parsed.recs; st.blkName = 'sample'; st.off = parsed.off; st.cap = window.Offenders.hardCapCheck(parsed.recs, { log: null });
+      const r = analyze(syn.wifi, parsed, opts()); r.demo = true; st.res = r;
+      applyOff(r); publish(r);
+    } catch (e) { /* the sample is optional */ }
     if (root) draw();
   }
 
@@ -546,16 +551,37 @@ window.Energy = (function () {
   }
   function draw() { if (!root) return; const y = scroller.scrollTop; root.innerHTML = page(); bind(); scroller.scrollTop = y; }
   const tick = () => new Promise(r => setTimeout(r, 30));
-  async function loadWifi(file) {
-    if (!file) return; st.busy = 'Reading ' + file.name + '…'; st.err = ''; draw(); await tick();
+  /** the first file only: each box holds one file, a new one replaces the old */
+  function stageWifi(file) { if (!file) return; st.wifiFile = file; st.wifiName = file.name; st.wifi = null; st.dirty = true; st.err = ''; draw(); }
+  function stageBill(file) { if (!file) return; st.billFile = file; st.billText = ''; st.billName = file.name; st.bill = null; st.dirty = true; st.err = ''; draw(); }
+  const canProcess = () => !!(st.wifiFile && (st.billFile || st.billText) && !st.busy && (st.dirty || !st.wifi));
+  async function scoreWifi(file) {
+    st.busy = 'Reading ' + file.name + '…'; draw(); await tick();
+    const buffer = await file.arrayBuffer(), { rows } = await window.Compute.call('parse', { buffer, name: file.name });
+    if (!rows.length) throw new Error('The first sheet has no rows.');
+    st.busy = `Scoring occupancy for ${rows.length.toLocaleString()} rows…`; draw();
+    const { res } = await window.Compute.call('run', { rows, options: wifiOpts(), model: S.getModel() });
+    return res;
+  }
+  async function readBillStaged() {
+    if (st.billFile) {
+      const file = st.billFile; st.busy = 'Reading ' + file.name + '…'; draw(); await tick();
+      const buffer = await file.arrayBuffer();
+      const sheets = /\.pdf$/i.test(file.name) ? await pdfAoa(buffer) : (await window.Compute.call('aoa', { buffer, name: file.name })).sheets;
+      return tableFromSheets(sheets);
+    }
+    return tableFromText(st.billText);
+  }
+  async function processData() {
+    if (!canProcess()) return;
+    st.err = ''; let wifi;
     try {
-      const buffer = await file.arrayBuffer(), { rows } = await window.Compute.call('parse', { buffer, name: file.name });
-      if (!rows.length) throw new Error('The first sheet has no rows.');
-      st.busy = `Scoring occupancy for ${rows.length.toLocaleString()} rows…`; draw();
-      const { res } = await window.Compute.call('run', { rows, options: wifiOpts(), model: S.getModel() });
-      st.wifi = res; st.wifiName = file.name; st.busy = ''; recompute();
-    } catch (e) { st.busy = ''; st.err = 'Could not read the Wi-Fi file: ' + e.message; }
-    draw();
+      try { wifi = await scoreWifi(st.wifiFile); } catch (e) { throw new Error('Could not read the Wi-Fi file: ' + e.message); }
+      let table; try { table = await readBillStaged(); } catch (e) { throw new Error('Could not read the bill: ' + e.message); }
+      st.wifi = wifi; setBill(table, st.billName, true);
+      st.res = analyze(st.wifi, st.bill.parsed, opts()); st.res.demo = false; applyOff(st.res); publish(st.res); st.dirty = false;
+    } catch (e) { st.err = e.message; }
+    st.busy = ''; draw();
   }
   /** read the block-level bill, run the repeat-offender rules and put the labels on the results */
   function useBlockBill(text, name) {
@@ -565,24 +591,15 @@ window.Energy = (function () {
     if (st.res) applyOff(st.res);
   }
   function applyOff(r) { if (st.off) { r.off = slim(st.off); classify(r); } return r; }
-  function setBill(table, name) {
+  function setBill(table, name, quiet) {
     st.pick = {}; const parsed = readBill(table, st.pick); st.bill = { table, parsed }; st.billName = name; st.busy = '';
     if (parsed.recs) { st.blk = parsed.recs; st.blkName = name; st.off = parsed.off; st.cap = window.Offenders.hardCapCheck(parsed.recs, { log: null }); }
     else { st.blk = null; st.off = null; st.cap = null; }                       // no block rows, so no Normal, Watch or Repeat offender labels
-    recompute();
+    if (!quiet) recompute();
   }
-  async function loadBill(file) {
-    if (!file) return; st.busy = 'Reading ' + file.name + '…'; st.err = ''; draw();
-    try {
-      const buffer = await file.arrayBuffer();
-      const sheets = /\.pdf$/i.test(file.name) ? await pdfAoa(buffer) : (await window.Compute.call('aoa', { buffer, name: file.name })).sheets;
-      setBill(tableFromSheets(sheets), file.name);
-    } catch (e) { st.busy = ''; st.bill = null; st.err = 'Could not read the bill: ' + e.message; }
-    draw();
-  }
-  function useText(txt, name) {
+  function useText(txt) {
     st.paste = txt; st.pasteOpen = true; st.err = '';
-    try { setBill(tableFromText(txt), name || 'Typed units'); } catch (e) { st.bill = null; st.err = e.message; }
+    try { tableFromText(txt); st.billText = txt; st.billFile = null; st.billName = 'Typed units'; st.bill = null; st.dirty = true; } catch (e) { st.err = e.message; }
     draw();
   }
   function repick(k, v) {
@@ -603,11 +620,10 @@ window.Energy = (function () {
   function bind() {
     const $ = s => root.querySelector(s);
     const drop = (id, fn) => { const d = $('#dr-' + id); $('#f-' + id).onchange = e => { fn(e.target.files[0]); e.target.value = ''; };
-      ['dragenter', 'dragover'].forEach(n => d.addEventListener(n, e => { e.preventDefault(); d.classList.add('over'); })); ['dragleave', 'drop'].forEach(n => d.addEventListener(n, e => { e.preventDefault(); d.classList.remove('over'); })); d.addEventListener('drop', e => fn(e.dataTransfer.files[0])); };
-    drop('wifi', loadWifi); drop('bill', loadBill);
+      ['dragenter', 'dragover'].forEach(n => d.addEventListener(n, e => { e.preventDefault(); d.classList.add('over'); })); ['dragleave', 'drop'].forEach(n => d.addEventListener(n, e => { e.preventDefault(); d.classList.remove('over'); })); d.addEventListener('drop', e => { const fs = e.dataTransfer.files; if (fs.length > 1) { st.err = 'Each box takes one file. Using ' + fs[0].name + '.'; } fn(fs[0]); }); };
+    drop('wifi', stageWifi); drop('bill', stageBill); const pr = $('#en-proc'); if (pr) pr.onclick = processData;
     root.querySelectorAll('[data-pk]').forEach(el => { el.onchange = () => repick(el.dataset.pk, el.value); });
     const pt = $('#en-paste'); if (pt) { pt.oninput = () => { st.paste = pt.value; }; $('#en-pu').onclick = () => useText(pt.value); }
-    const sm = $('#en-sm'); if (sm) sm.onclick = async () => { try { const t = await (await fetch('sample-data/hostelA_electricity_bill_May2026.csv')).text(); const sheets = (await window.Compute.call('aoa', { buffer: new TextEncoder().encode(t).buffer, name: 'sample.csv' })).sheets; setBill(tableFromSheets(sheets), 'hostelA_electricity_bill_May2026.csv'); } catch (e) { st.err = 'Could not load the sample bill: ' + e.message; } draw(); };
     bindOut();
   }
   function mount(el) { scroller = el; el.innerHTML = '<div class="enw"></div>'; root = el.firstChild; draw(); ensureDemo(); }
