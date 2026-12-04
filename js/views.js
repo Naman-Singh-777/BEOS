@@ -27,15 +27,16 @@ window.V = (function () {
       ${cfg.devLogin ? `<div class="devbox"><b>Local testing only</b><input class="field" id="dev-email" type="email" placeholder="email" autocomplete="off"><button class="btn sm" data-act="devlogin">Sign in without Google</button></div>` : ''}
       ${foot(dark)}</div>`;
     }
-    const u = a.user, role = ROLES.find(x => x.id === u.allowedRole), r = a.sel === role.id ? role : null;
+    const u = a.user, allowed = ROLES.filter(x => (u.allowedRoles || [u.allowedRole]).includes(x.id)).sort((x, y) => (x.id === 'admin' ? -1 : 1) - (y.id === 'admin' ? -1 : 1)), r = allowed.find(x => x.id === a.sel) || null;
     if (a.state === 'room') return `<div class="login">${brand()}<div class="lbl">Your room</div>
       <div class="card glass roomcard"><p class="d">Enter your hostel room number once, for example <b>755</b>. We use it to find the block of rooms that share your electricity supply. You can\u2019t change it afterwards.</p>
       <label class="fl" for="rm-in">Room number</label><input class="field" id="rm-in" inputmode="numeric" maxlength="3" autocomplete="off" placeholder="755" aria-describedby="rm-err">
       <div id="rm-err">${err}</div><button class="cta" data-act="room-go" ${a.busy ? 'disabled' : ''}>${a.busy ? 'Checking...' : 'Show my block'}</button></div>
+      ${(u.allowedRoles || []).length > 1 ? `<button class="themebtn" data-act="switch">${I('user', 18)}<span>Switch role</span></button>` : ''}
       <button class="themebtn" data-act="logout">${I('log-out', 18)}<span>Sign out</span></button>${foot(dark)}</div>`;
     return `<div class="login">${brand()}<div class="signed">${I('user', 16)}<span>Signed in as <b>${esc(u.email)}</b></span><button class="linkbtn" data-act="logout">Not you?</button></div>
       <div class="lbl">Select Role</div>
-      <div class="roles"><button class="role ${a.sel === role.id ? 'sel' : ''}" data-act="role" data-role="${role.id}" aria-pressed="${a.sel === role.id}">${I(role.icon, 26, 'lead')}<span class="t"><b>${role.name}</b><small>${role.sub}</small></span><span class="radio"></span></button></div>
+      <div class="roles">${allowed.map(role => `<button class="role ${a.sel === role.id ? 'sel' : ''}" data-act="role" data-role="${role.id}" aria-pressed="${a.sel === role.id}">${I(role.icon, 26, 'lead')}<span class="t"><b>${role.name}</b><small>${role.sub}</small></span><span class="radio"></span></button>`).join('')}</div>
       ${err}<button class="cta" data-act="cta" ${a.sel && !a.busy ? '' : 'disabled'}>${a.busy ? 'Please wait...' : r ? 'Continue as ' + r.label : 'Select a role to continue'}</button>${foot(dark)}</div>`;
   }
 

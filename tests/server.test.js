@@ -41,9 +41,16 @@ test('Google sign-in: admin emails, roles and session cookie', async () => {
     for (const e of ['someone@thapar.edu', 'nsingh1_be23@thapar.edu.evil.com', 'x+nsingh1_be23@thapar.edu', 'ananyasingh1852004@gmail.co']) assert.equal((await t.call('POST', '/api/auth/google', { body: { token: 'good:' + e } })).j.user.allowedRole, 'student', e);
     const s = await t.as('stud@thapar.edu');
     assert.equal((await t.call('POST', '/api/role', { jar: s, body: { role: 'admin' } })).s, 403, 'student cannot pick admin');
+    { const adm = await t.as(ADMIN); assert.deepEqual((await t.call('GET', '/api/me', { jar: adm })).j.user.allowedRoles, ['admin', 'student']);
+      assert.equal((await t.call('POST', '/api/role', { jar: adm, body: { role: 'guard' } })).s, 403);
+      assert.equal((await t.call('POST', '/api/role', { jar: adm, body: { role: 'admin' } })).s, 200);
+      assert.equal((await t.call('POST', '/api/student/room', { jar: adm, body: { room: '101' } })).s, 403, 'admin role cannot use student routes');
+      assert.equal((await t.call('POST', '/api/role', { jar: adm, body: { role: 'student' } })).s, 200);
+      assert.equal((await t.call('POST', '/api/student/room', { jar: adm, body: { room: '101' } })).s, 200);
+      assert.equal((await t.call('GET', '/api/student/block', { jar: adm })).j.block.floor, 1); }
     assert.equal((await t.call('POST', '/api/role', { jar: s, body: { role: 'guard' } })).s, 403);
     assert.equal((await t.call('POST', '/api/role', { jar: s, body: { role: 'student' } })).s, 200);
-    const a = await t.as(ADMIN); assert.equal((await t.call('POST', '/api/role', { jar: a, body: { role: 'student' } })).s, 403, 'admin cannot become a student');
+    const a = await t.as(ADMIN); assert.equal((await t.call('POST', '/api/role', { jar: a, body: { role: 'student' } })).s, 200, 'admins may also use the student dashboard');
     assert.equal((await t.call('POST', '/api/auth/logout', { jar: s })).s, 200); assert.equal((await t.call('GET', '/api/me', { jar: s })).s, 401, 'logout kills the session on the server');
     assert.equal((await t.call('GET', '/api/config')).j.devLogin, false); assert.equal((await t.call('POST', '/api/auth/dev', { body: { email: ADMIN } })).s, 404);
   } finally { await t.close(); }

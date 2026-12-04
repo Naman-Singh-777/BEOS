@@ -25,7 +25,7 @@ try:
             # ---- admin
             a = login(b, ADMIN, vp); a.wait_for_selector('.role,.tabs')
             if a.query_selector('.role'):
-                a.click('[data-act=role]'); a.click('[data-act=cta]')
+                names0 = a.inner_text('.roles').lower(); check(f'{tag}: admin sees Administrator and Student in the role menu', 'administrator' in names0 and 'student' in names0, names0); a.click('[data-role=admin]'); a.click('[data-act=cta]')
             a.wait_for_selector('.tabs'); a.wait_for_timeout(1500)
             tabs = a.inner_text('.tabs').lower()
             check(f'{tag}: admin tabs have Floors + Alerts, no Guard', 'floors' in tabs and 'alerts' in tabs and 'guard' not in a.inner_text('body').lower())
@@ -53,6 +53,14 @@ try:
             check(f'{tag}: no JS errors (admin)', not a.errs, a.errs[:2])
             a.click('[data-act=tab][data-tab=savings]'); a.wait_for_selector('#en-pub'); a.click('#en-pub'); a.wait_for_timeout(1500)
             check(f'{tag}: admin can publish results to students', 'Published' in a.inner_text('body'), a.inner_text('#en-pubmsg'))
+            # admin can also open the student dashboard and switch back
+            a.click('[data-act=settings]'); a.click('[data-act=switch]'); a.wait_for_selector('.roles'); a.click('[data-role=student]'); a.click('[data-act=cta]')
+            a.wait_for_selector('#rm-in,.stu-head')
+            if a.query_selector('#rm-in'): a.fill('#rm-in', '101'); a.click('[data-act=room-go]')
+            a.wait_for_selector('.stu-head'); a.wait_for_timeout(600)
+            check(f'{tag}: admin in Student role sees the student dashboard for their block', 'Floor 1' in a.inner_text('.stu-head') and a.query_selector('.tabs [data-tab=floors]') is None, a.inner_text('.stu-head'))
+            a.click('[data-act=settings]'); a.click('[data-act=switch]'); a.wait_for_selector('.roles'); a.click('[data-role=admin]'); a.click('[data-act=cta]'); a.wait_for_selector('.tabs')
+            check(f'{tag}: admin can switch back to Administrator', a.query_selector('.tabs [data-tab=floors]') is not None)
             # ---- student
             em = f'{tag}.{STU}'
             st = login(b, em, vp); st.wait_for_selector('.role')

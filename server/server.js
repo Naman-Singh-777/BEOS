@@ -121,10 +121,10 @@ function createApp(opts = {}) {
   }
   function need(req) { const s = session(req); if (!s) throw new HttpErr(401, 'Please sign in.'); return s; }
   function needAdmin(req) { const s = need(req); if (!isAdmin(s.user.email)) throw new HttpErr(403, 'Administrators only.'); return s; }
-  function needStudent(req) { const s = need(req); if (isAdmin(s.user.email) || s.user.role !== 'student') throw new HttpErr(403, 'Students only.'); return s; }
+  function needStudent(req) { const s = need(req); if (s.user.role !== 'student') throw new HttpErr(403, 'Switch to the Student role first.'); return s; }
   function userView(u) {
     const admin = isAdmin(u.email), b = u.room ? blockOf(u.room) : null;
-    return { email: u.email, name: u.name, allowedRole: admin ? 'admin' : 'student', role: u.role || null, room: u.room || null, block: b ? { id: b.id, floor: b.floor, index: b.idx, rooms: b.rooms } : null };
+    return { email: u.email, name: u.name, allowedRole: admin ? 'admin' : 'student', allowedRoles: admin ? ['admin', 'student'] : ['student'], role: u.role || null, room: u.room || null, block: b ? { id: b.id, floor: b.floor, index: b.idx, rooms: b.rooms } : null };
   }
   function login(req, res, email, name) {
     email = norm(email); if (!/^[^@\s]{1,64}@[^@\s]{1,255}$/.test(email) || email.length > 254) throw new HttpErr(400, 'Invalid email.');
@@ -184,8 +184,8 @@ function createApp(opts = {}) {
     }
     if (p === '/api/me') { only('GET'); return send(req, res, 200, { user: userView(need(req).user) }); }
     if (p === '/api/role') {
-      only('POST'); const s = need(req), b = await readJson(req), want = admin => (admin ? 'admin' : 'student');
-      if (b.role !== want(isAdmin(s.user.email))) throw new HttpErr(403, 'That role is not available for this account.');
+      only('POST'); const s = need(req), b = await readJson(req);
+      if (!(isAdmin(s.user.email) ? ['admin', 'student'] : ['student']).includes(b.role)) throw new HttpErr(403, 'That role is not available for this account.');
       s.user.role = b.role; save(); return send(req, res, 200, { user: userView(s.user) });
     }
     if (p === '/api/student/room') {

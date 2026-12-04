@@ -70,10 +70,10 @@ window.App = (function () {
     S.set({ session: { role: user.role, name: user.name, email: user.email, block: user.block, room: user.room }, tab: S.get().tab && TABS.includes(S.get().tab) ? S.get().tab : 'overview' });
     last.key = ''; render(true); if (user.role === 'student') loadStudent();
   }
-  function applyUser(user) {
+  function applyUser(user, fresh) {
     if (!user) return setAuth({ state: 'out', user: null });
     auth.user = user;
-    if (user.role && user.role === user.allowedRole) return enter(user);
+    if (user.role && (user.allowedRoles || [user.allowedRole]).includes(user.role) && !(fresh && (user.allowedRoles || []).length > 1)) return enter(user);   // a fresh sign-in always shows the role menu to people who have more than one role
     setAuth({ state: 'pick', sel: null, err: '', busy: false });
   }
   function loadGis() {
@@ -88,7 +88,7 @@ window.App = (function () {
       client_id: auth.cfg.googleClientId, scope: 'openid email profile',
       callback: async resp => {
         if (!resp || !resp.access_token) return setAuth({ busy: false, err: 'Google sign-in was cancelled.' });
-        try { applyUser((await Api.google(resp.access_token)).user); } catch (e) { setAuth({ busy: false, err: e.message }); }
+        try { applyUser((await Api.google(resp.access_token)).user, true); } catch (e) { setAuth({ busy: false, err: e.message }); }
       },
       error_callback: () => setAuth({ busy: false, err: 'Google sign-in was cancelled.' }),
     });
@@ -156,6 +156,7 @@ window.App = (function () {
     const st = S.get(), dark = st.theme === 'dark';
     openSheet(`<h2>${I('settings', 21)}Settings</h2><p class="lead">Twinergy v1.0.0</p>
       <div class="srow"><span>Dark mode<small>Easier on the eyes at night</small></span><button class="sw ${dark ? 'on' : ''}" data-act="theme" role="switch" aria-checked="${dark}" aria-label="Dark mode"></button></div>
+      ${auth.user && (auth.user.allowedRoles || []).length > 1 ? `<div class="srow"><span>Switch role<small>Signed in as ${V.esc(st.session ? st.session.role : '')}. You can use Administrator or Student.</small></span><button class="btn ghost sm" data-act="switch">Switch</button></div>` : ''}
       ${installEv ? `<div class="srow"><span>Install app<small>Open Twinergy in its own window</small></span><button class="btn ghost sm" data-act="install">Install</button></div>` : ''}
       ${st.session && st.session.role === 'admin' ? `<div class="srow"><span>Reset demo data<small>Clears alerts on this device</small></span><button class="btn danger sm" data-act="reset">Reset</button></div>` : ''}
       <p class="note" style="margin-top:14px">Made with care for Thapar Institute.</p>`);
@@ -179,8 +180,9 @@ window.App = (function () {
       setAuth({ busy: true, err: '' });
       try { enter((await Api.role(auth.sel)).user); } catch (er) { setAuth({ busy: false, err: er.message }); }
     }
+    else if (act === 'switch') { closeSheet(); S.set({ session: null }); unmountTabs(); last.key = ''; setAuth({ state: 'pick', sel: null, err: '', busy: false }); }
     else if (act === 'google') googleSignIn();
-    else if (act === 'devlogin') { const em = $('dev-email').value.trim(); if (!em) return; setAuth({ busy: true, err: '' }); try { applyUser((await Api.dev(em, '')).user); } catch (er) { setAuth({ busy: false, err: er.message }); } }
+    else if (act === 'devlogin') { const em = $('dev-email').value.trim(); if (!em) return; setAuth({ busy: true, err: '' }); try { applyUser((await Api.dev(em, '')).user, true); } catch (er) { setAuth({ busy: false, err: er.message }); } }
     else if (act === 'room-go') {
       const v = $('rm-in').value.trim(); auth.draft = v; if (auth.busy) return;
       if (!/^\d{3}$/.test(v)) return setAuth({ err: 'Enter your 3-digit room number, like 755.' });
