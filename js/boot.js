@@ -1,0 +1,1 @@
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.search.includes('sw'))) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));

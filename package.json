@@ -1,0 +1,13 @@
+{
+  "name": "twinergy",
+  "version": "2.0.0",
+  "description": "Twinergy: Wi-Fi occupancy and electricity savings for Hostel A, with a small Node backend for sign-in and role-based access.",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server/server.js",
+    "test": "node --test tests/server.test.js tests/energy.test.js",
+    "test:ui": "python3 tests/e2e_ui.py"
+  }
+}
