@@ -3,7 +3,7 @@
 window.Energy = (function () {
   const S = window.Store, C = window.CFG, I = window.icon, V = window.V;
   const esc = V.esc;
-  const st = { wifi: null, wifiName: '', bill: null, billName: '', pick: {}, res: null, busy: '', err: '', paste: '', pasteOpen: false, day: '' };
+  const st = { wifi: null, wifiName: '', bill: null, billName: '', pick: {}, res: null, busy: '', err: '', paste: '', pasteOpen: false, day: '', mapFloor: 1 };
   let root = null, scroller = null;
 
   /* ---------- value parsing ---------- */
@@ -246,10 +246,10 @@ window.Energy = (function () {
   const eBin = v => (v == null ? 'hc0' : v < .05 ? 'e0' : v < .15 ? 'e1' : v < .3 ? 'e2' : v < .5 ? 'e3' : 'e4');
   /** rows in sequence, grouped under floor headings; cell(row, date) gives the colour class and tooltip */
   function heat(rows, days, cell) {
-    const cw = Math.min(14, Math.max(4, 560 / days.length)), ch = 12, pl = 62, gh = 16, W = pl + days.length * cw + 4;
+    const cw = Math.min(24, Math.max(4, 700 / days.length)), ch = 14, pl = 62, gh = 16, W = pl + days.length * cw + 4;
     let y = 14, last = null, out = '', names = '';
     rows.forEach(rw => {
-      if (rw.floor !== last) { last = rw.floor; y += gh - 4; names += `<text x="0" y="${y - 1}" class="tx sm fl">Floor ${rw.floor}</text>`; y += 3; }
+      if (rw.group !== last) { last = rw.group; y += gh - 4; names += `<text x="0" y="${y - 1}" class="tx sm fl">${esc(rw.group)}</text>`; y += 3; }
       names += `<text x="${pl - 5}" y="${y + 9}" text-anchor="end" class="tx sm">${esc(rw.label)}</text>`;
       days.forEach((d, x) => { const c = cell(rw, d); out += `<rect x="${pl + x * cw}" y="${y}" width="${cw - 1}" height="${ch - 1}" rx="2" class="${c[0]}"><title>${esc(rw.label)} · ${d}: ${c[1]}</title></rect>`; });
       y += ch;
@@ -257,16 +257,23 @@ window.Energy = (function () {
     const step = Math.ceil(days.length / 8), lab = days.map((d, x) => (x % step === 0 ? `<text x="${pl + x * cw}" y="9" class="tx sm">${md(d)}</text>` : '')).join('');
     return `<div class="hscroll"><svg viewBox="0 0 ${W} ${y + 4}" style="width:${W}px;max-width:none" class="chart-svg" role="img" aria-label="Map by day">${lab}${names}${out}</svg></div>`;
   }
-  function roomMap(r) {
-    const days = r.days.map(d => d.date), rows = r.rooms.map(x => Object.assign({ label: x.room }, x));
-    const f = (rw, d) => { const p = rw.p[d]; if (!p) return ['hc0', 'not enough Wi-Fi data']; const v = p.filter(a => a >= 0), o = v.reduce((s, a) => s + a, 0) / v.length / 100; return [oBin(o), `occupied about ${nf(100 * o)}% of the day, empty about ${nf(24 * (1 - o), 1)} h`]; };
-    return heat(rows, days, f) + `<div class="lgd"><span><i class="o4"></i>Occupied almost all day</span><span><i class="o3"></i>Mostly occupied</span><span><i class="o2"></i>About half</span><span><i class="o1"></i>Mostly empty</span><span><i class="o0"></i>Empty</span><span><i class="hc0"></i>No data</span></div>`;
+  /** one floor at a time: each wired group with its sampled rooms (own Wi-Fi data) and a row for the group's bill against occupancy */
+  function floorMap(r, f) {
+    const days = r.days.map(d => d.date), rows = [], per = r.perFloor, bs = r.blockSize;
+    for (let g = 1; g <= r.blocksPerFloor; g++) {
+      const a = (g - 1) * bs + 1, z = Math.min(per, g * bs), grp = `Group ${g} · rooms ${f * 100 + a}–${f * 100 + z}`;
+      r.rooms.filter(x => x.floor === f && x.block === g).forEach(x => rows.push({ label: x.room, group: grp, kind: 'room', p: x.p }));
+      const e = r.entries.find(e => e.floor === f && e.blocks.includes(g)); if (e) rows.push({ label: e.own ? 'group' : 'group*', group: grp, kind: 'grp', e: e.e, o: e.o, w: e.w });
+    }
+    const cell = (rw, d) => {
+      if (rw.kind === 'room') { const p = rw.p[d]; if (!p) return ['hc0', 'not enough Wi-Fi data']; const v = p.filter(a => a >= 0), o = v.reduce((s, a) => s + a, 0) / v.length / 100; return [oBin(o), `occupied about ${nf(100 * o)}% of the day, empty about ${nf(24 * (1 - o), 1)} h`]; }
+      return rw.e[d] == null ? ['hc0', 'no data'] : [eBin(rw.e[d]), `${nf(100 * rw.o[d])}% occupied, about ${nf(rw.w[d], 1)} units unexplained`];
+    };
+    return heat(rows, days, cell) + `<div class="lgd"><b>Rooms:</b><span><i class="o4"></i>Occupied almost all day</span><span><i class="o3"></i>Mostly</span><span><i class="o2"></i>About half</span><span><i class="o1"></i>Mostly empty</span><span><i class="o0"></i>Empty</span><span><i class="hc0"></i>No data</span></div>
+      <div class="lgd"><b>Group row:</b><span><i class="e0"></i>Bill matches occupancy</span><span><i class="e1"></i>Slightly high</span><span><i class="e2"></i>High</span><span><i class="e3"></i>Very high</span><span><i class="e4"></i>Mostly unexplained</span></div>
+      <p class="note">Only rooms with Wi-Fi data appear as rows. The “group” row stands for all ${bs} rooms wired together, and a star means it is judged from the sampled rooms on the floor.</p>`;
   }
-  function blockMap(r) {
-    const days = r.days.map(d => d.date), rows = r.entries.slice().sort((a, b) => a.floor - b.floor || a.first - b.first).map(e => Object.assign({ label: `${e.rooms.length > 9 ? e.first + '+' : e.rooms}${e.own ? '' : '*'}` }, e));
-    const f = (rw, d) => rw.e[d] == null ? ['hc0', 'no data'] : [eBin(rw.e[d]), `${nf(100 * rw.o[d])}% occupied, about ${nf(rw.w[d], 1)} units unexplained`];
-    return heat(rows, days, f) + `<div class="lgd"><span><i class="e0"></i>Bill matches occupancy</span><span><i class="e1"></i>Slightly high</span><span><i class="e2"></i>High</span><span><i class="e3"></i>Very high</span><span><i class="e4"></i>Mostly unexplained</span></div><p class="note">* rows marked with a star stand for all the other blocks on that floor (no sampled room of their own).</p>`;
-  }
+  const pager = (r, f) => `<div class="pg"><button class="btn sm ghost" data-mf="${f - 1}" ${f <= 1 ? 'disabled' : ''} aria-label="Previous floor">‹</button><div class="seg">${Array.from({ length: r.floorsN }, (_, i) => `<button data-mf="${i + 1}" class="${i + 1 === f ? 'on' : ''}">Floor ${i + 1}</button>`).join('')}</div><button class="btn sm ghost" data-mf="${f + 1}" ${f >= r.floorsN ? 'disabled' : ''} aria-label="Next floor">›</button></div>`;
   function scatter(r) {
     const pts = r.days.map(d => [100 * d.occ, d.units]), W = CW(), H = 220, pl = 46, pt = 10, pb = 30, xs = pts.map(p => p[0]), x0 = Math.min(...xs), x1 = Math.max(...xs) || 1, ys = pts.map(p => p[1]);
     const ymax = niceMax(Math.max(...ys)), X = v => pl + (W - pl - 12) * (x1 === x0 ? .5 : (v - x0) / (x1 - x0)), Y = v => H - pb - (H - pt - pb) * v / ymax;
@@ -275,10 +282,11 @@ window.Energy = (function () {
       <text x="${(pl + W) / 2}" y="${H - 6}" text-anchor="middle" class="tx">% of rooms occupied that day →</text></svg>`;
   }
   /** one day, floor by floor: each sampled room across the four parts of the day */
-  function dayDetail(r, d) {
+  function dayDetail(r, d, f) {
     const rows = []; let last = null;
-    r.rooms.forEach(x => {
-      if (x.floor !== last) { last = x.floor; rows.push(`<div class="dg-f">Floor ${x.floor}</div>`); }
+    r.rooms.filter(x => !f || x.floor === f).forEach(x => {
+      const key = r.blockSize ? x.floor + '-' + x.block : x.floor;
+      if (key !== last) { last = key; const a = (x.block - 1) * (r.blockSize || 8) + 1, z = Math.min(r.perFloor || 58, x.block * (r.blockSize || 8)); rows.push(`<div class="dg-f">${r.blockSize ? `Floor ${x.floor} · group ${x.block} · rooms ${x.floor * 100 + a}–${x.floor * 100 + z}` : 'Floor ' + x.floor}</div>`); }
       const p = x.p[d];
       rows.push(`<div class="dg"><b>${esc(x.room)}</b>${[0, 1, 2, 3].map(i => `<i class="${p && p[i] >= 0 ? oBin(p[i] / 100) : 'hc0'}" title="${PERIODS[i]} ${PHRS[i]}: ${p && p[i] >= 0 ? p[i] + '% occupied' : 'no data'}"></i>`).join('')}<small>${p ? 'empty ≈ ' + nf(24 * (1 - p.filter(a => a >= 0).reduce((s, a, _, v) => s + a / v.length, 0) / 100), 1) + ' h' : 'no data'}</small></div>`);
     });
@@ -320,7 +328,7 @@ window.Energy = (function () {
   function results() {
     const r = st.res; if (!r) return '';
     const t = r.t, u = unit(r), blocks = r.entries.filter(e => e.waste > 0).sort((a, b) => b.waste - a.waste).slice(0, 10), fmax = Math.max(...r.floors.map(f => f.waste), 1);
-    const day = d => r.days.find(x => x.date === d) || r.days[0], sd = st.day && r.days.some(x => x.date === st.day) ? st.day : r.worstDay;
+    const mf = Math.min(r.floorsN, Math.max(1, st.mapFloor || 1)), day = d => r.days.find(x => x.date === d) || r.days[0], sd = st.day && r.days.some(x => x.date === st.day) ? st.day : r.worstDay;
     const demoTag = r.demo ? `<div class="note demo-note">${I('flask-conical', 15)}<span>You are looking at <b>sample results</b> made from the synthetic Hostel A files. Add your own Wi-Fi file and bill above to replace them.</span></div>` : '';
     return `${demoTag}<div class="rhd"><h2 class="h2 sm">${I('indian-rupee', 20)}Savings report</h2><span class="tag occ">${esc(r.hostel)} · ${md(r.cols.from)} to ${md(r.cols.to)} · ${r.gran === 'month' ? 'monthly' : 'daily'} bill</span></div>
       <div class="kpis">${kpi('g', 'indian-rupee', '₹' + nf(t.rupeesPer), `Could be saved per ${u}`, `₹${nf(t.rupees)} over ${t.nDays} days · ${nf(t.pct, 1)}% of the bill`)}
@@ -336,12 +344,13 @@ window.Energy = (function () {
       <div class="card glass"><h3>${I('layers', 19)}Waste by floor</h3><p class="d">Estimated units wasted on each of the ${r.floorsN} floors over the whole period.</p>${hbars(r.floors.map(f => ({ l: 'Floor ' + f.floor, v: f.waste })), (v, i) => (r.floors.find(f => 'Floor ' + f.floor === i.l).none ? 'no Wi-Fi data' : nf(v) + ' u · ₹' + nf(v * r.rate)), fmax, true)}</div>
       ${blocks.length ? `<div class="card glass full"><h3>${I('triangle-alert', 19)}Room groups wasting the most</h3><p class="d">Each line is a group of ${r.blockSize} rooms wired together. “Other” lines stand for all the groups on that floor without a sampled room.</p>${hbars(blocks.map(e => ({ l: e.label, v: e.waste })), (v, i) => nf(v) + ' u · ₹' + nf(v * r.rate), 0, true)}
         <p class="note">Rooms in these groups were empty for about ${nf(blocks[0].emptyH, 1)} h a day at the top, while the hostel's bill stayed high.</p></div>` : ''}
-      <div class="card glass full"><h3>${I('clock', 19)}A closer look at one day</h3><p class="d">When each sampled room was occupied, in four parts of the day. Pick a day.</p>
+      <div class="card glass full"><h3>${I('clock', 19)}A closer look at one day</h3><p class="d">When each sampled room was occupied, in four parts of the day. Pick a day and a floor.</p>
         <select class="field" id="en-day" style="max-width:260px">${r.days.map(d => `<option value="${d.date}" ${d.date === sd ? 'selected' : ''}>${d.date} · ${nf(d.units)} units billed</option>`).join('')}</select>
-        <div id="en-dd" style="margin-top:12px">${dayDetail(r, sd)}</div><div class="lgd"><span><i class="o4"></i>Occupied</span><span><i class="o2"></i>About half</span><span><i class="o0"></i>Empty</span><span><i class="hc0"></i>No data</span></div>
-        <p class="note">Estimated waste that day: <b>${nf(day(sd).waste)} units</b> (₹${nf(day(sd).waste * r.rate)}) out of ${nf(day(sd).units)} billed.</p></div>
-      <div class="card glass full"><h3>${I('calendar-days', 19)}When each room was occupied</h3><p class="d">One row per sampled room, floor by floor. Each square is a day: green means the room was occupied most of the day, red means it was empty most of the day.</p>${roomMap(r)}</div>
-      <div class="card glass full"><h3>${I('triangle-alert', 19)}Where the bill is higher than occupancy explains</h3><p class="d">One row per group of rooms, floor by floor. Dark red squares are days when the hostel's bill stayed high although the rooms were mostly empty.</p>${blockMap(r)}</div>
+        <div class="pgw" style="margin-top:12px">${pager(r, mf)}</div>
+        <div id="en-dd" style="margin-top:12px">${dayDetail(r, sd, mf)}</div><div class="lgd"><span><i class="o4"></i>Occupied</span><span><i class="o2"></i>About half</span><span><i class="o0"></i>Empty</span><span><i class="hc0"></i>No data</span></div>
+        <p class="note">Estimated waste that day, whole hostel: <b>${nf(day(sd).waste)} units</b> (₹${nf(day(sd).waste * r.rate)}) out of ${nf(day(sd).units)} billed.</p></div>
+      <div class="card glass full"><h3>${I('calendar-days', 19)}Floor by floor, day by day</h3><p class="d">Use the floor buttons to page through the building. Each square is a day. Rooms: green means occupied most of the day, red means empty most of the day. The group row shows days when the hostel's bill stayed high although the group's rooms were mostly empty.</p>
+        <div class="pgw">${pager(r, mf)}</div><div id="en-fm" style="margin-top:8px">${floorMap(r, mf)}</div></div>
       <div class="card glass"><h3>${I('activity', 19)}Does the bill follow the rooms being used?</h3><p class="d">Each dot is one day. Further right means more rooms were occupied; higher means a bigger bill.</p>${scatter(r)}
         <p class="note">On the quietest days (about ${nf(100 * r.link.quiet.occ)}% occupied) the hostel was billed about <b>${nf(r.link.quiet.units)} units</b>; on the busiest days (about ${nf(100 * r.link.busy.occ)}% occupied) about <b>${nf(r.link.busy.units)} units</b>. The bill rises when people are in, so a day with a high bill but few people in is where waste is likely to hide.</p></div>
       <div class="card glass full"><h3>${I('clipboard-list', 19)}How this was worked out</h3>
@@ -397,7 +406,7 @@ window.Energy = (function () {
       <div class="er"><span>Period</span><b>${md(r.cols.from)} to ${md(r.cols.to)}</b></div></div>
       <div class="seg" id="mf-seg">${Array.from({ length: r.floorsN }, (_, i) => `<button data-wf="mfloor" data-floor="${i + 1}" class="${i + 1 === fl ? 'on' : ''}">Floor ${i + 1}</button>`).join('')}</div>
       <div class="card glass" style="margin-top:12px"><h3>${I('clock', 19)}Floor ${fl} · ${d}</h3><select class="field" data-wf="mday" style="max-width:260px">${r.days.map(x => `<option value="${x.date}" ${x.date === d ? 'selected' : ''}>${x.date}</option>`).join('')}</select>
-        <div style="margin-top:12px">${rooms.length ? dayDetail({ rooms }, d) : '<p class="note">No sampled rooms on this floor.</p>'}</div></div>
+        <div style="margin-top:12px">${rooms.length ? dayDetail({ rooms, blockSize: r.blockSize, perFloor: r.perFloor }, d) : '<p class="note">No sampled rooms on this floor.</p>'}</div></div>
       <div class="card glass wst"><h3>${I('layers', 19)}Room groups on floor ${fl}</h3><p class="d">Bill share ${nf(dd.share, 1)} units per room that day, baseline ${nf(r.baselineDay, 1)}.</p>
         ${es.map(e => { const o = e.o[d], w = e.w[d]; return `<div class="er"><span>${esc(e.label.replace(/^Floor \d · /, ''))}</span><b ${w > 0.5 * e.nRooms ? 'style="color:var(--red)"' : ''}>${o == null ? 'no data' : nf(100 * o) + '% occupied · ' + nf(w) + ' u unexplained'}</b></div>`; }).join('')}</div>`;
   }
@@ -466,7 +475,9 @@ window.Energy = (function () {
   function bindOut() {
     const $ = s => root && root.querySelector(s); if (!root) return;
     const x = $('#en-x'); if (x) x.onclick = () => download('hostelA_savings_by_day.csv', dayCsv());
-    const dsel = $('#en-day'); if (dsel) dsel.onchange = () => { st.day = dsel.value; $('#en-dd').innerHTML = dayDetail(st.res, st.day); };
+    const day = () => (st.day && st.res.days.some(x => x.date === st.day) ? st.day : st.res.worstDay);
+    const dsel = $('#en-day'); if (dsel) dsel.onchange = () => { st.day = dsel.value; $('#en-dd').innerHTML = dayDetail(st.res, day(), st.mapFloor); };
+    root.querySelectorAll('.pgw').forEach(w => { w.onclick = e => { const b = e.target.closest('[data-mf]'); if (!b || b.disabled) return; st.mapFloor = +b.dataset.mf; root.querySelectorAll('.pgw').forEach(x => { x.innerHTML = pager(st.res, st.mapFloor); }); $('#en-fm').innerHTML = floorMap(st.res, st.mapFloor); $('#en-dd').innerHTML = dayDetail(st.res, day(), st.mapFloor); }; });
   }
   function bind() {
     const $ = s => root.querySelector(s);
