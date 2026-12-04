@@ -12,7 +12,7 @@ The front end is plain HTML, CSS and JavaScript with no build step. The back end
 
 Sign in with your institute email and password, or with Google. Administrators then pick Administrator or Student. Everyone else goes straight to the student screen.
 
-Students see only their own block of 8 rooms: electricity used, wastage, potential savings at ₹10 a unit, a daily and a monthly view, a chart, and the block's current status (Normal, Watch or Repeat offender).
+Students see only their own block of 8 rooms: electricity used, wastage, potential savings at the bill's price per unit, a daily and a monthly view, a chart, and the block's current status (Normal, Watch or Repeat offender).
 
 Administrators get Overview, Wi-Fi, Savings, Floors, Alerts and Reports.
 
@@ -47,7 +47,7 @@ node --test tests/offenders.test.js
 
 Reminders run on the server only. There is no screen for them in the app.
 
-When an administrator publishes, every student in a labelled block gets a first message straight away. After that the server sends rounds at 09:00, 14:00 and 19:00 India time. A room counts as empty when its occupancy on the latest day is under 10%. No student gets two messages within 150 minutes.
+When an administrator publishes, every student in a repeat offender block gets a first message straight away (administrators first). Watch and normal blocks hear at their time slots. After that the server sends rounds at 09:00, 14:00 and 19:00 India time. A room counts as empty when its occupancy on the latest day is under 10%. No student gets two messages within 150 minutes.
 
 - Repeat offender block and the room is empty: "please turn off lights and AC when you leave the room", three times a day.
 - Watch block and the room is empty: the same reminder, once a day.
@@ -130,6 +130,6 @@ The Render free plan forgets saved data when the service restarts, which include
 
 ## Savings maths
 
-Hostel A has 8 floors of 58 rooms, wired in groups of 8. The baseline is the most one room used in a day in the uploaded bill (the busiest day's units divided by the 464 rooms), so a group of 8 can use at most 8 times that. Waste is what a room drew above the baseline times the share of the day it was occupied. Rupees are units times ₹10, and CO₂ uses 0.727 kg per unit, the CEA figure for the Indian grid in FY 2023-24. The page also shows the room table for each block, with hours in the room, empty days, billed units and wasted units.
+Hostel A has 8 floors of 58 rooms, wired in groups of 8. The baseline is the most one room used in a day in the uploaded bill (the busiest day's units divided by the 464 rooms), so a group of 8 can use at most 8 times that. Waste is what a room drew above the baseline times the share of the day it was occupied. Rupees are units times the price per unit. When the bill has a total amount column the price is that total divided by the units (₹11 for the Hostel A bill: ₹10 energy charge plus 10% duty); without one it is ₹10. CO₂ uses 0.727 kg per unit, the CEA figure for the Indian grid in FY 2023-24. The page also shows the room table for each block, with hours in the room, empty days, billed units and wasted units.
 
 `relay/server.js` is a small starting point for a future live Wi-Fi feed. It is not used today.

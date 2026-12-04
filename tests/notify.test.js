@@ -155,9 +155,9 @@ test('the Gmail sender gets a token, then posts a base64url MIME message from th
   const parts = mime.split(/--twinergy_\w+/).filter(p => p.includes('base64')); assert.equal(Buffer.from(parts[0].split('\r\n\r\n')[1].replace(/\s+/g, ''), 'base64').toString(), 'Hello there');
   const bad = N.gmailSender({ GMAIL_CLIENT_ID: 'id', GMAIL_CLIENT_SECRET: 'sec', GMAIL_REFRESH_TOKEN: 'ref' }, async () => ({ ok: false, status: 400 })); await assert.rejects(bad({ to: 'a@b.c', subject: 's', text: 't', html: 'h' }), /refused/);
 });
-test('publishing sends everyone one message at once, and the next slot does not repeat it', async () => {
+test('publishing mails the repeat offenders at once, and the next slot does not repeat it', async () => {
   const { n, sent, clock } = mk(); clock.t = ist(DAY, 8, 0);
-  const r = await n.onPublish(); assert.equal(r.failed, 0); assert.equal(sent.length, 7, 'every student in a labelled block');
-  assert.equal(Object.keys(kinds()).length, 7); clock.t = ist(DAY, 9, 5); await n.tick(); assert.equal(sent.length, 7, 'nothing again within the gap');
-  clock.t = ist(DAY, 14, 5); await n.tick(); assert.ok(sent.length > 7, 'later slots carry on'); await n.onPublish(); const after = sent.length; await n.onPublish(); assert.equal(sent.length, after, 'publishing twice in a day does not mail twice');
+  const r = await n.onPublish(); assert.equal(r.failed, 0); assert.equal(sent.length, 3, 'only the students in the repeat offender block'); assert.deepEqual(sent.map(m => m.to).sort(), ['a@x.edu', 'b@x.edu', 'c@x.edu']);
+  clock.t = ist(DAY, 9, 5); await n.tick(); assert.equal(sent.length, 4, 'the 9:00 slot adds only the empty room in the watch block; the repeat offenders are not mailed again within the gap');
+  clock.t = ist(DAY, 14, 5); await n.tick(); assert.ok(sent.length > 3, 'later slots carry on'); await n.onPublish(); const after = sent.length; await n.onPublish(); assert.equal(sent.length, after, 'publishing twice in a day does not mail twice');
 });

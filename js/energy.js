@@ -64,7 +64,9 @@ window.Energy = (function () {
     recs.forEach(r => { const d = r[dh], u = toNum(r[uh]), b = String(r[bh]).trim(); if (!d || u == null || !b) return; daily[d] = (daily[d] || 0) + u; (blk[d] = blk[d] || {})[b] = (blk[d][b] || 0) + u; });
     const days = Object.keys(daily).sort();
     if (!days.length) throw new Error('Could not turn the bill into daily units.');
-    return { daily, days, blk, recs, off, cols: { date: dh, units: uh }, type: 'daily', notes: [`${off.blocks.length} blocks, one row per block per day. The hostel's units for a day are the sum of its blocks.`], rate: null, gran: 'day', total: days.reduce((a, d) => a + daily[d], 0) };
+    // price per unit: what the bill itself charges, taken as total amount / units (energy charge plus duty when the bill has them)
+    const ah = heads.find(h => /total.*(amount|inr|rs)|(amount|inr).*total/.test(nm(h))), au = ah ? rows.reduce((q, r) => q + (toNum(r[uh]) || 0), 0) : 0, aa = ah ? rows.reduce((q, r) => q + (toNum(r[ah]) || 0), 0) : 0, brate = au > 0 && aa > 0 && aa / au >= 1 && aa / au <= 100 ? aa / au : null;
+    return { daily, days, blk, recs, off, cols: { date: dh, units: uh, amount: ah || null }, type: 'daily', notes: [`${off.blocks.length} blocks, one row per block per day. The hostel's units for a day are the sum of its blocks.`], rate: brate, gran: 'day', total: days.reduce((a, d) => a + daily[d], 0) };
   }
   /** Turn the bill rows into units per calendar day. Handles daily units, cumulative meter readings and period totals. */
   function readBill(t, pick) {
@@ -212,7 +214,7 @@ window.Energy = (function () {
       });
       dayRows.push({ date: d, units: U, share, waste, occ: on ? os / on : 0 }); occTotals.s += os; occTotals.n += on;
     });
-    const gran = bill.gran === 'month' ? 'month' : 'day', rate = o.rate, nDays = days.length;
+    const gran = bill.gran === 'month' ? 'month' : 'day', rate = bill.rate > 0 ? bill.rate : o.rate, nDays = days.length;
     const key = d => (gran === 'month' ? d.slice(0, 7) : d), bmap = new Map();
     dayRows.forEach(d => { let b = bmap.get(key(d.date)); if (!b) bmap.set(key(d.date), b = { key: key(d.date), label: gran === 'month' ? monLabel(key(d.date)) : d.date, units: 0, waste: 0, occ: 0, days: 0 }); b.units += d.units; b.waste += d.waste; b.occ += d.occ; b.days++; });
     const buckets = [...bmap.values()].map(b => Object.assign(b, { occ: b.occ / b.days, rupees: b.waste * rate }));
@@ -378,7 +380,7 @@ window.Energy = (function () {
     const H = C.HOSTEL_A, ro = (l, v) => `<div class="ro"><span class="fl">${l}</span><b>${v}</b></div>`;
     return `<div class="card glass"><h3>${I('building-2', 19)}${esc(H.name)} <small style="font-weight:500;color:var(--muted)">(${esc(H.alias)})</small></h3>
       <p class="d">${H.floors} floors × ${H.perFloor} rooms. Rooms are wired in groups, so electricity can only be read for a whole group, never for one room. A floor has ${Math.ceil(H.perFloor / 8)} groups (the last one is smaller).</p>
-      <div class="en2">${ro('Price per unit', '₹' + C.RATE_INR)}${ro('Rooms in hostel', H.rooms)}${ro('Rooms wired together', 8)}</div></div>`;
+      <div class="en2">${ro('Price per unit', '₹' + +(st.res && !st.res.demo ? st.res.rate : C.RATE_INR).toFixed(2))}${ro('Rooms in hostel', H.rooms)}${ro('Rooms wired together', 8)}</div></div>`;
   }
   function dropCard(id, icon, title, sub, name, extra, acc) {
     return `<div class="card glass"><h3>${I(icon, 19)}${title}</h3><p class="d">${sub}</p>
@@ -433,9 +435,9 @@ window.Energy = (function () {
     const demoTag = r.demo ? `<p class="note demo">${I('flask-conical', 15)}Random sample data, made up for this preview. Add your Wi-Fi file and bill above and press Process data to see your own results.</p>` : '';
     return `${demoTag}<div class="rhd"><h2 class="h2 sm">${I('indian-rupee', 20)}Savings report</h2><span class="tag occ">${esc(r.hostel)} · ${md(r.cols.from)} to ${md(r.cols.to)} · ${r.gran === 'month' ? 'monthly' : 'daily'} bill</span></div>
       ${pubBar()}
-      <div class="kpis">${kpi('g', 'indian-rupee', '₹' + nf(t.rupeesPer), `Could be saved per ${u}`, `₹${nf(t.rupees)} over ${t.nDays} days · ${nf(t.pct, 1)}% of the bill`)}
-        ${kpi('r', 'zap', nf(t.wastePer), `Units wasted per ${u}`, `${nf(t.waste)} units in total`)}
-        ${kpi('t', 'activity', nf(t.usedPer), `Units used per ${u}`, `${nf(t.billU)} units billed · peak ${nf(t.peakUnits)} in a day`)}
+      <div class="kpis">${kpi('g', 'indian-rupee', '₹' + nf(t.rupees), 'Could be saved', `₹${nf(t.rupeesPer)} per ${u} · ${nf(t.pct, 1)}% of the bill`)}
+        ${kpi('r', 'zap', nf(t.waste), 'Units wasted', `${nf(t.wastePer)} per ${u} · over ${t.nDays} ${u}s`)}
+        ${kpi('t', 'activity', nf(t.billU), 'Units used', `${nf(t.usedPer)} per ${u} · peak ${nf(t.peakUnits)} in a ${u}`)}
         ${kpi('a', 'building-2', `${t.flaggedBlocks} of ${r.totalBlocks}`, 'Room groups flagged', `groups of ${r.blockSize} rooms whose bill stayed high while mostly empty, on 1 day in 4 or more`)}
         ${kpi('t', 'users', nf(t.occPct) + '%', 'Rooms occupied', `on average · empty about ${nf(t.emptyH, 1)} h a day`)}
         ${kpi('t', 'leaf', nf(t.co2), 'kg CO₂ avoidable', `at ${C.CO2_KG} kg per unit`)}</div>
@@ -495,11 +497,12 @@ window.Energy = (function () {
       floors: r.floors.map(f => ({ floor: f.floor, units: f.waste, rupees: f.rupees, occ: f.occ })) };
   }
   function publish(r) {
+    const prev = S.get().savings; if (r.demo && prev && prev.demo === false) return;          // a random sample never replaces results from real files
     const x = summary(r); S.setSavings(x);
     const L = window.locateRoom, list = r.entries.filter(e => e.flag).sort((a, b) => b.waste - a.waste).slice(0, 16).map(e0 => { const e = { label: e0.label, first: e0.first, flagDays: e0.flagDays, days: e0.days, emptyH: e0.emptyH, units: e0.waste, rupees: e0.rupees, occ: e0.meanOcc }, loc = L(String(e.first));
       return { id: 'sv-' + e.label, room: e.label.replace(/^Floor \d · /, '').replace(/^./, c => c.toUpperCase()), building: C.HOSTEL_A.name, floor: loc.floor, status: 'pending', createdAt: Date.now(), source: 'savings',
         msg: `On ${e.flagDays} of ${e.days} days the hostel's bill stayed high while these rooms were mostly empty (about ${nf(e.emptyH, 1)} h a day on average). About ${nf(e.units)} units (₹${nf(e.rupees)}) cannot be explained by anyone being in the rooms.`, wifi: `${nf(100 * e.occ)}% occupied on average · ${x.from} to ${x.to}` }; });
-    S.setSavingsAlerts(list);
+    S.setSavingsAlerts(r.demo ? [] : list);                                                    // Alerts come from processed data only
   }
   /** random synthetic sample, shown until the person adds their own Wi-Fi file and bill and presses Process data */
   async function ensureDemo() {

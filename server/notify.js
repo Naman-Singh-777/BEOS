@@ -132,7 +132,10 @@ function createNotifier(o) {
   async function execute(slots, force, first) {
     const db = o.db(), pub = db.published; if (!pub) return { error: 'Nothing has been published yet.' };
     const t = now(), today = istDate(t, tz), res = { date: today, slots, sent: 0, outbox: 0, held: 0, skipped: 0, failed: 0 }, L = log();
-    const rcs = recipients(pub, o.roster().map, o.blockOf).filter(r => r.kind);
+    const adm = new Set((o.admins || []).map(a => String(a).toLowerCase()));
+    let rcs = recipients(pub, o.roster().map, o.blockOf).filter(r => r.kind);
+    if (first) rcs = rcs.filter(r => r.label === 'repeat');                                      // right after publishing only the repeat offenders are mailed; watch and normal blocks wait for their time slots
+    rcs.sort((a, b) => (adm.has(b.email) ? 1 : 0) - (adm.has(a.email) ? 1 : 0));                 // administrators first, so a long run reaches them at once
     const lastMail = new Map(); for (const k of Object.keys(L)) { const e = L[k]; if (e.status !== 'failed' && (lastMail.get(e.to) || 0) < e.at) lastMail.set(e.to, e.at); }
     for (const slot of first ? [-1] : slots) for (const rc of rcs) {
       if (!first && !SLOTS_BY_KIND[rc.kind].includes(slot)) continue;

@@ -1,5 +1,5 @@
 /* Twinergy service worker: keeps the app working offline. Bump VERSION when files change. */
-const VERSION = 'twinergy-v19';
+const VERSION = 'twinergy-v20';
 const CORE = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/icons.js', 'js/config.js', 'js/engine.js', 'js/model.js', 'js/store.js', 'js/compute.js', 'js/worker.js', 'js/api.js',
