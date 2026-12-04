@@ -1,6 +1,6 @@
 # Twinergy
 
-A web app for spotting empty rooms that still have the air conditioning running. It is built for the CoE | DSAI energy project at Thapar Institute and works on phones, tablets and desktop monitors. Two separate systems feed it: **classrooms** use a CO₂ sensor or a time-of-flight door counter (one kind per room), and **hostel rooms** use Wi-Fi occupancy from access-point RSSI. Either way the app says which rooms are occupied, which are empty, and where the AC is running for nobody.
+A web app for spotting hostel rooms that are empty while the air conditioning is still running, and for working out how many units and rupees that wasted. It is built for the CoE | DSAI energy project at Thapar Institute and works on phones, tablets and desktop monitors. Occupancy comes from Wi-Fi access-point RSSI. The electricity bill for a hostel is mapped onto the rooms to give units and rupees.
 
 Live site: https://naman-singh-777.github.io/BEOS/
 
@@ -9,15 +9,15 @@ The app is plain HTML, CSS and JavaScript with no build step. The occupancy pipe
 ## What you can do
 
 - **Sign in as Admin, Security Guard or Student.** Each role has its own screens.
-- **Admin:** Overview, Wi-Fi, Academic, Alerts and Reports tabs. The Overview carries a live card for each system.
-- **Academic tab (classrooms, CO₂ and ToF sensors):** Monitor lists each classroom as Waste Detected, Under Observation or Clear with the evidence behind the call (CO₂ level and trend, or people counted at the door). Scenarios replays four classroom situations for either sensor. Live connects the demo stream, an HTTP endpoint or a WebSocket. The floor guards and open alerts sit below the monitor.
+- **Admin:** Overview, Wi-Fi, Savings, Alerts and Reports tabs. The Overview lists the 18 hostels and the latest savings result.
+- **Savings tab:** upload a hostel's Wi-Fi occupancy file and its electricity bill (daily units, meter readings or monthly bills; Excel or CSV). The report shows the rupees that could have been saved, units wasted, rooms flagged, units per day with the wasted part, a running rupee total, the rooms and floors wasting the most, a room-by-day occupancy map, and whether the bill follows occupancy. A CSV of every room-day can be exported.
 - **Wi-Fi tab (hostel rooms, Wi-Fi occupancy):**
   - **Monitor** lists every room as Waste Detected, Under Observation or Clear. Each card shows a waste-odds gauge, device count, signal strength, the share of sightings on the room's access point, the rupees, kg of CO₂ and kWh being lost, and a breakdown of the Wi-Fi indicators behind the call. Mark a room resolved or notify its guard from the card.
-  - **Scenarios** replays four classroom situations (class ends with the AC on, class ends with the AC off, AC stuck on, people coming and going) as Wi-Fi polls through the same engine.
+  - **Scenarios** replays four situations (class ends with the AC on, class ends with the AC off, AC stuck on, people coming and going) as Wi-Fi polls through the same engine.
   - **Data** takes typed RSSI values or an Excel/CSV upload, shows per-room and per-window results, and sends them to the dashboard. It also holds the model controls.
   - **Live** connects the built-in demo stream, an HTTP endpoint that is polled, or a WebSocket.
 - **Guard:** the alert queue with Acknowledge and Resolve (each alert shows the Wi-Fi evidence), plus Inspect Floor, Floor Map, View Routes and Report Issue.
-- **Student:** building and room overview.
+- **Student:** hostel list and the savings figures.
 
 ## Install it as an app
 
@@ -81,37 +81,26 @@ HTTP mode polls your URL and adds `?since=<last timestamp>`. WebSocket mode list
 
 ```json
 [
-  { "Timestamp": "2026-03-02 09:00:30", "Room": "E-201", "MAC": "aa:bb:cc:00:00:01", "RSSI": -52, "AP": "AP-E-201", "HVAC": 1 }
+  { "Timestamp": "2026-03-02 09:00:30", "Room": "H-201", "MAC": "aa:bb:cc:00:00:01", "RSSI": -52, "AP": "AP-H-201", "HVAC": 1 }
 ]
 ```
 
 The server must allow cross-origin requests (CORS). If the site is served over HTTPS, the endpoint must be HTTPS too.
 
-## Classroom sensors (CO₂ and ToF)
+## How the savings are worked out
 
-Each classroom has one kind of sensor, never both:
+1. For each day that is in both files, **units billed ÷ rooms in the hostel** is what one room is assumed to draw that day. The highest of those is the most a room used all day can draw (the baseline).
+2. A room with enough data that day (default 6 hours) that was **never occupied and had its AC on** is flagged and charged that day's share. Those are the whole-day wasted units.
+3. On days a room was used, the share of its time spent empty with the AC on is charged as idle-hours waste.
+4. Units wasted × the price per unit gives the rupees (the default is ₹8.5; it is a setting, and a bill that lists amounts shows its own rate).
 
-| Sensor | What the node sends | How occupancy is decided |
-| --- | --- | --- |
-| CO₂ (Sensirion SCD40/SCD41) | `{Room, Sensor:"co2", CO2_ppm, Temp_C, RH, HVAC}` every 30 s | Level above outdoor air (420 ppm) and the trend over 5 minutes. People hold CO₂ up or push it higher, an empty room falls back to fresh air. |
-| ToF door counter (VL53L1X) | `{Room, Sensor:"tof", In, Out, HVAC}` every 10 s | Two zones across the doorway tell entering from leaving. The node sends running totals since boot, so people inside = In − Out and a repeated message never double counts. |
+Set **Rooms in hostel** to the real room count. On auto it uses only the rooms present in the Wi-Fi file, which makes each room's share too large. The bill is for the whole hostel, so per-room figures are estimates, not meter readings. The Wi-Fi file's HVAC column is used when present; otherwise the AC is assumed to be on.
 
-A room is waste when it is empty, the AC is on, and that has held for 5 minutes (`CLASS_GRACE_MIN` in `js/config.js`) and two checks in a row. Then the floor's guard is alerted.
+The bill reader finds the table and its header row in a CSV or Excel file, keeps any text above the table as bill details, and picks the date and units columns. A "from / to" pair is read as a billing period spread evenly over its days, and a meter-reading column is differenced into daily units. The columns and type can be changed on the page.
 
-Things to know:
-- The CO₂ rule is a set of starting values (`co2Prob` in `js/sensors.js`). Check it against a few real days in your rooms and adjust.
-- A door counter can drift if it misses a crossing. **Reset count** on the room card sets it to zero, and a node reboot restarts its totals.
-- A node that stops reporting for 5 minutes is shown as offline and never raises an alert.
+## Hostel feed relay
 
-```
-ESP32 node in each classroom --POST--> relay (relay/server.js, HTTPS) <--poll-- web app (Academic > Live > HTTP)
-```
-
-1. **Relay.** Deploy `relay/` anywhere that runs Node (Render web service: root directory `relay`, start command `node server.js`). Set `INGEST_KEY` (and optionally `READ_KEY`). `https://<relay>/nodes` shows which rooms are reporting.
-2. **Nodes.** Flash `esp32/co2_node/co2_node.ino` or `esp32/tof_node/tof_node.ino` (one per classroom, matching its sensor). Set the Wi-Fi name and password, `ROOM`, `RELAY_URL`, `API_KEY`. The nodes join the Wi-Fi when they get power and start posting. Wiring and libraries are at the top of each sketch.
-3. **App.** Academic tab, Live, choose HTTP, enter `https://<relay>/sensors` (add `?key=<READ_KEY>` if you set one), Connect.
-
-Hostel Wi-Fi data can use the same relay: post rows to `/ingest` and read them from `/feed` in the Wi-Fi tab's Live panel.
+`relay/server.js` is a small dependency-free server that receives Wi-Fi rows (`POST /ingest`, header `x-api-key`) and serves them back (`GET /feed?since=`) for the Wi-Fi tab's Live panel. Deploy it anywhere that runs Node, and use HTTPS if the site is served over HTTPS.
 
 ## Run locally
 
@@ -131,13 +120,11 @@ js/engine.js      pipeline and features
 js/model.js       gradient-boosted trees: predict, train, cross-validate
 js/worker.js      runs parsing, scoring and training off the main thread
 js/live.js        hostel Wi-Fi feeds: demo, HTTP and WebSocket
-js/sensors.js     classroom CO2 / ToF engine and feeds
-js/classroom.js   Academic tab: classroom monitor, scenarios, live feed
+js/energy.js      Savings tab: bill reader, unit mapping and charts
 js/views.js       screens
 js/wifi.js        Wi-Fi tab (hostel rooms): monitor and scenarios
 js/sim.js         data upload, model controls and live feed panels
-relay/            small server between the ESP32 nodes and the app
-esp32/            firmware for the CO2 node and the ToF door counter
-python/           reference pipeline, training and prediction scripts (hostel Wi-Fi)
+relay/            small server that passes hostel Wi-Fi rows to the app
+python/           reference pipeline, training and prediction scripts
 tests/            synthetic data generator and parity checks
 ```

@@ -25,10 +25,14 @@
   }
 
   async function local(type, payload, onProgress) {
-    if (!window.XLSX && type === 'parse') await loadScript('vendor/xlsx.mini.min.js');
+    if (!window.XLSX && (type === 'parse' || type === 'aoa')) await loadScript('vendor/xlsx.mini.min.js');
     if (type === 'parse') {
       const wb = /\.csv$/i.test(payload.name) ? XLSX.read(new TextDecoder().decode(payload.buffer), { type: 'string' }) : XLSX.read(payload.buffer, { type: 'array' });
       return { rows: XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '', raw: true }) };
+    }
+    if (type === 'aoa') {
+      const wb = /\.csv$/i.test(payload.name) ? XLSX.read(new TextDecoder().decode(payload.buffer), { type: 'string' }) : XLSX.read(payload.buffer, { type: 'array' });
+      return { sheets: wb.SheetNames.map(n => ({ name: n, aoa: XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, defval: '', raw: true }) })) };
     }
     if (type === 'run') return { res: BEOSEngine.run(payload.rows, payload.options, payload.model) };
     if (type === 'live') return { res: BEOSEngine.runLive(payload.rows, payload.options, payload.model) };

@@ -9,6 +9,11 @@ function parseFile(buf, name) {
   return XLSX.utils.sheet_to_json(ws, { defval: '', raw: true });
 }
 
+function parseAoa(buf, name) {
+  const wb = /\.csv$/i.test(name) ? XLSX.read(new TextDecoder().decode(buf), { type: 'string' }) : XLSX.read(buf, { type: 'array' });
+  return wb.SheetNames.map(n => ({ name: n, aoa: XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, defval: '', raw: true }) }));
+}
+
 function labelled(res) {
   const wins = res.wins.filter(w => w.label);
   return { X: wins.map(w => BEOSEngine.FEATURES.map(c => w.feats[c])), y: wins.map(w => (w.label === 'OCCUPIED' ? 1 : 0)) };
@@ -20,6 +25,8 @@ onmessage = function (e) {
     if (m.type === 'parse') {
       const rows = parseFile(m.buffer, m.name);
       postMessage({ id: m.id, ok: true, rows });
+    } else if (m.type === 'aoa') {
+      postMessage({ id: m.id, ok: true, sheets: parseAoa(m.buffer, m.name) });
     } else if (m.type === 'run') {
       const res = BEOSEngine.run(m.rows, m.options, m.model);
       postMessage({ id: m.id, ok: true, res });

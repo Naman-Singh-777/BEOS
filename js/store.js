@@ -3,8 +3,8 @@ window.Store = (function () {
   const KEY = 'twinergy.v1', MODEL_KEY = 'twinergy.model';
   const defaults = () => ({
     theme: 'light', session: null, tab: 'overview',
-    alerts: [], rooms: {}, classes: {}, hvacOff: {}, cooldown: {}, liveWasteKwh: 0,
-    settings: { windowMin: 5, smooth: true, assumeHvac: true, minStreak: 2, mode: 'demo', url: '', pollSec: 10, cmode: 'demo', curl: '', cpoll: 10 },
+    alerts: [], rooms: {}, savings: null, hvacOff: {}, cooldown: {}, liveWasteKwh: 0,
+    settings: { windowMin: 5, smooth: true, assumeHvac: true, minStreak: 2, mode: 'demo', url: '', pollSec: 10, hostel: '', tariff: 8.5, roomsTotal: 0, minHours: 6 },
     demoStartedAt: 0,
   });
   let st = defaults(), model = null;
@@ -20,8 +20,8 @@ window.Store = (function () {
   function save() {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => safe(() => {
-      const { theme, session, alerts, hvacOff, cooldown, liveWasteKwh, settings } = st;
-      localStorage.setItem(KEY, JSON.stringify({ theme, session, alerts, hvacOff, cooldown, liveWasteKwh, settings }));
+      const { theme, session, alerts, hvacOff, cooldown, liveWasteKwh, settings, savings } = st;
+      localStorage.setItem(KEY, JSON.stringify({ theme, session, alerts, hvacOff, cooldown, liveWasteKwh, settings, savings }));
     }), 150);
   }
   function emit(kind) { subs.forEach(f => f(kind)); }
@@ -32,7 +32,7 @@ window.Store = (function () {
   function raise(room, extra) {
     if (st.alerts.some(a => a.room === room && isActive(a))) return null;
     const cd = st.cooldown[room]; if (cd && Date.now() < cd) return null;
-    const loc = window.locateRoom(room, extra && extra.meta, extra && extra.kind);
+    const loc = window.locateRoom(room, extra && extra.meta);
     const a = Object.assign({
       id: 'a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
       room, building: loc.building, floor: loc.floor, guard: loc.guard, status: 'pending',
@@ -57,8 +57,7 @@ window.Store = (function () {
   const q = {
     pending: () => st.alerts.filter(a => a.status === 'pending'),
     active: () => st.alerts.filter(isActive),
-    academic: () => st.alerts.filter(a => a.building === window.CFG.ACADEMIC),
-    completedToday: () => st.alerts.filter(a => a.status === 'resolved' && a.resolvedAt && sameDay(a.resolvedAt) && (a.building === window.CFG.ACADEMIC || a.building === 'Hostel Block A')).length,
+    completedToday: () => st.alerts.filter(a => a.status === 'resolved' && a.resolvedAt && sameDay(a.resolvedAt) ).length,
   };
 
   /* ---- rooms ---- */
@@ -79,45 +78,8 @@ window.Store = (function () {
     emit('rooms');
   }
 
-  /* classrooms (CO2 / ToF sensors); one record per room, same shape idea as the Wi-Fi rooms */
-  function updateClasses(list, source) {
-    const now = Date.now();
-    list.forEach(r => {
-      const prev = st.classes[r.room];
-      st.classes[r.room] = Object.assign({}, prev, r, { id: r.room, updatedAt: now, source: source || 'pipeline', baseOcc: prev ? prev.baseOcc : r.occupied });
-    });
-    emit('classes');
-  }
-
-  /* ---- derived dashboard figures: demo baseline + whatever the pipeline has changed ---- */
-  const derived = {
-    building(b) {
-      const act = q.active().filter(a => (a.building === b.alias));
-      let delta = 0;
-      const kind = b.alias === window.CFG.ACADEMIC ? 'class' : 'wifi';
-      Object.values(kind === 'class' ? st.classes : st.rooms).forEach(r => {
-        const loc = window.locateRoom(r.id, r.meta, kind);
-        if (loc.building === b.alias && r.baseOcc != null) delta += (r.occupied ? 1 : 0) - (r.baseOcc ? 1 : 0);
-      });
-      return {
-        occ: Math.max(0, Math.min(100, b.base.occ + Math.round(100 * delta / b.rooms))),
-        energy: b.base.energy + act.length, waste: b.base.waste + act.length,
-      };
-    },
-    totals() {
-      const w = st.liveWasteKwh, B = window.CFG.BASE, t = window.CFG.TARIFF;
-      const wasted = B.wastedKwh + w;
-      return { total: B.totalKwh + w, wasted, cost: wasted * t };
-    },
-    leaderboard() {
-      const act = q.active();
-      return window.CFG.LEADERBOARD.map((l, i) => {
-        const bAlias = window.CFG.BUILDINGS.find(b => b.name === l.b).alias;
-        const n = act.filter(a => a.building === bAlias && a.floor === l.floor).length;
-        return Object.assign({ i, live: n }, l, { score: Math.max(0, l.score - 4 * n) });
-      }).sort((a, b) => b.score - a.score || a.i - b.i);
-    },
-  };
+  /* ---- savings: summary of the last Wi-Fi + electricity-bill analysis (set by the Savings tab) ---- */
+  function setSavings(x) { st.savings = x; save(); emit('savings'); }
 
   load();
   window.addEventListener('storage', e => {
@@ -130,7 +92,7 @@ window.Store = (function () {
 
   return {
     get: () => st, set, sub: f => { subs.add(f); return () => subs.delete(f); }, emit,
-    raise, ack, resolve, q, derived, updateRooms, updateClasses, isActive, save,
+    raise, ack, resolve, q, updateRooms, setSavings, isActive, save,
     getModel: () => model,
     setModel(m, persist) { model = m; if (persist !== false) safe(() => (m ? localStorage.setItem(MODEL_KEY, JSON.stringify(m)) : localStorage.removeItem(MODEL_KEY))); emit('model'); },
     reset() { st = Object.assign(defaults(), { theme: st.theme, session: st.session }); safe(() => localStorage.removeItem(KEY)); save(); emit('alerts'); emit('rooms'); },

@@ -32,15 +32,15 @@ window.V = (function () {
     const u = C.USERS[role], pend = S.q.pending().length;
     const bell = role === 'admin' ? `<button class="iconbtn ${pend ? '' : 'dim'}" data-act="bell" aria-label="Alerts">${I('bell', 22)}${pend ? `<span class="badge">${pend}</span>` : ''}</button>` : '';
     const sub = role === 'admin'
-      ? `${I('users', 17)}<span>${Object.values(C.GUARDS).reduce((n, g) => n + Object.keys(g).length, 0)} users</span><span class="dot">•</span>${I('house', 17)}<span>${C.BUILDINGS.length} buildings</span>`
-      : role === 'guard' ? `${I('shield-check', 15)}<span>Assigned: ${C.ACADEMIC}</span>` : `${I('graduation-cap', 16)}<span>Student • Thapar Institute</span>`;
+      ? `${I('users', 17)}<span>${Object.keys(C.GUARDS).length} users</span><span class="dot">•</span>${I('house', 17)}<span>${C.HOSTELS.length} hostels</span>`
+      : role === 'guard' ? `${I('shield-check', 15)}<span>Assigned: ${esc(window.hostelName())}</span>` : `${I('graduation-cap', 16)}<span>Student • Thapar Institute</span>`;
     return `<header class="hdr"><div class="who"><img class="logo" src="assets/logo.png" alt=""><div style="min-width:0"><div class="coe">CoE | DSAI</div><h1>${esc(u.name)}</h1></div></div>
       <div class="acts">${bell}<button class="iconbtn" data-act="theme" aria-label="Toggle theme">${I(dark ? 'sun' : 'moon', 22)}</button><button class="iconbtn dim" data-act="logout" aria-label="Log out">${I('log-out', 21)}</button></div>
       <div class="sub">${sub}</div></header>`;
   }
   function tabs(active) {
     const p = S.q.pending().length;
-    const list = [['overview', 'Overview', 'chart-column'], ['wifi', 'Wi-Fi', 'wifi'], ['academic', 'Academic', 'building-2'], ['alerts', 'Alerts' + (p ? ` (${p})` : ''), 'bell'], ['reports', 'Reports', 'file-text']];
+    const list = [['overview', 'Overview', 'chart-column'], ['wifi', 'Wi-Fi', 'wifi'], ['savings', 'Savings', 'indian-rupee'], ['alerts', 'Alerts' + (p ? ` (${p})` : ''), 'bell'], ['reports', 'Reports', 'file-text']];
     return `<nav class="tabs" role="tablist">${list.map(([id, l, ic]) => `<button class="tab ${active === id ? 'on' : ''}" role="tab" aria-selected="${active === id}" data-act="tab" data-tab="${id}"><span class="tic">${I(ic, 20)}</span>${l}</button>`).join('')}</nav>`;
   }
 
@@ -48,40 +48,42 @@ window.V = (function () {
   function meter(label, val, pct, cls) {
     return `<div class="meter"><div class="l"><span>${label}</span><b>${typeof val === 'number' ? num(val) : val}</b></div><div class="tr"><div class="fi ${cls || ''}" style="width:${Math.max(0, Math.min(100, pct))}%"></div></div></div>`;
   }
-  function leaderboard(me) {
-    return S.derived.leaderboard().map((l, i) => `<div class="lb glass ${me && me.floor === l.floor && me.b === l.b ? 'me' : ''}"><span class="rk ${i < 3 ? 'top' : ''}">${i + 1}</span><div class="nm"><b>${l.floor}</b><small>${l.b}</small></div><span class="sc">${l.score}</span></div>`).join('');
+  const rs = () => Object.values(S.get().rooms);
+  function hostels() {
+    const sel = S.get().settings.hostel, rooms = rs(), occ = rooms.filter(r => r.occupied).length;
+    return `<div class="hostels">${C.HOSTELS.map(h => { const on = h.name === sel;
+      return `<div class="hst glass ${on ? 'on' : ''}"><span class="tag ${h.wing === 'Girls' ? 'amb' : 'occ'}">${h.wing}</span><div class="nm"><b>${esc(h.name)}</b><small>${h.alias ? esc(h.alias) : 'Hostel'}</small></div>
+        <div class="st">${on ? (rooms.length ? `${occ} / ${rooms.length}<small>rooms occupied</small>` : 'Selected<small>no live data</small>') : '–<small>no Wi-Fi data yet</small>'}</div></div>`; }).join('')}</div>`;
   }
-  function trend() {
-    return C.BUILDINGS.map(b => `<div class="chart glass"><h3>${b.name}</h3><div class="bars">${b.trend.map(v => `<div class="b"><i style="height:${v}%"></i></div>`).join('')}</div><div class="axis">${C.HOURS.map(h => `<span>${h}</span>`).join('')}</div></div>`).join('');
+  function savingsCard() {
+    const x = S.get().savings;
+    if (!x) return `<button class="svc glass" data-act="open-savings"><div class="wh"><span>${I('indian-rupee', 18)}Electricity savings</span><span class="tag emp">no data</span></div>
+      <div class="wl" style="margin-top:10px"><span>Upload a hostel's Wi-Fi data and electricity bill to see the units and rupees wasted</span>${I('chevron-right', 16)}</div></button>`;
+    return `<button class="svc glass" data-act="open-savings"><div class="wh"><span>${I('indian-rupee', 18)}Electricity savings</span><span class="tag occ">${esc(x.hostel || 'hostel')}</span></div>
+      <div class="wn"><div><b class="g">₹${num(x.rupees)}</b><small>Could be saved</small></div><div><b class="r">${num(x.waste)}</b><small>Units wasted</small></div><div><b>${x.flaggedRooms}</b><small>Rooms flagged</small></div></div>
+      <div class="wl"><span>${x.from} to ${x.to} · ${(x.pct || 0).toFixed(1)}% of units billed</span>${I('chevron-right', 16)}</div></button>`;
+  }
+  function wifiCard() {
+    const rooms = rs(), live = window.Live.mode !== 'off', n = { occ: 0, emp: 0, waste: 0 };
+    rooms.forEach(r => { if (r.occupied) n.occ++; else { n.emp++; if (r.hvac) n.waste++; } });
+    return `<button class="wfc glass" data-act="open-wifi" style="margin-top:14px"><div class="wh"><span>${I('wifi', 18)}Hostel Wi-Fi Occupancy</span><span class="tag ${live ? 'occ' : 'emp'}">${live ? 'live' : 'idle'}</span></div>
+      <div class="wn"><div><b class="teal">${n.occ}</b><small>Occupied</small></div><div><b>${n.emp}</b><small>Empty</small></div><div><b class="red">${n.waste}</b><small>AC on, empty</small></div></div>
+      <div class="wl">${rooms.length ? `Scoring ${rooms.length} hostel rooms from access-point RSSI` : live ? 'Waiting for the first reading' : 'No feed connected'}${I('chevron-right', 16)}</div></button>`;
   }
 
   /* ---------- admin ---------- */
-  function summaryCard(act, icon, title, rooms, live, doing, idle) {
-    const n = { occ: 0, emp: 0, waste: 0 };
-    rooms.forEach(r => { if (r.occupied) n.occ++; else { n.emp++; if (r.hvac) n.waste++; } });
-    return `<button class="wfc glass" data-act="${act}"><div class="wh"><span>${I(icon, 18)}${title}</span><span class="tag ${live ? 'occ' : 'emp'}">${live ? 'live' : 'idle'}</span></div>
-      <div class="wn"><div><b class="teal">${n.occ}</b><small>Occupied</small></div><div><b>${n.emp}</b><small>Empty</small></div><div><b class="red">${n.waste}</b><small>AC on, empty</small></div></div>
-      <div class="wl">${rooms.length ? doing(rooms.length) : live ? 'Waiting for the first reading' : idle}${I('chevron-right', 16)}</div></button>`;
-  }
-  function sensorCards() {
-    const S2 = S.get();
-    return `<div class="wfrow">${summaryCard('open-class', 'wind', 'Classroom Sensors', Object.values(S2.classes), window.Sensors.mode !== 'off', n => `Reading ${n} classrooms from CO\u2082 sensors and door counters`, 'No sensor feed connected')}
-      ${summaryCard('open-wifi', 'wifi', 'Hostel Wi-Fi Occupancy', Object.values(S2.rooms), window.Live.mode !== 'off', n => `Scoring ${n} hostel rooms from access-point RSSI`, 'No feed connected')}</div>`;
+  function energyTile() {
+    const x = S.get().savings, f = v => (x ? num(v) : '–');
+    return `<div class="tile glass energy"><h3>Energy Overview <span style="font-weight:400;color:var(--muted);font-size:12px">units</span></h3><div class="cols">
+          <div class="c"><div class="n teal">${f(x && x.units)}</div><small>Billed</small></div>
+          <div class="c"><div class="n red">${f(x && x.waste)}</div><small>Wasted</small></div>
+          <div class="c"><div class="n amber">${x ? '₹' + num(x.rupees) : '–'}</div><small>Cost</small></div></div></div>`;
   }
   function overview() {
-    const t = S.derived.totals();
     return `<div class="row2">
-        <div class="tile glass"><div class="k">${I('house', 16)}<span>Total<br>Buildings</span></div><div class="big">${C.BUILDINGS.length}</div></div>
-        <div class="tile glass energy"><h3>Energy Overview</h3><div class="cols">
-          <div class="c"><div class="n teal">${num(t.total)}</div><small>Total kWh</small></div>
-          <div class="c"><div class="n red">${num(t.wasted)}</div><small>Wasted kWh</small></div>
-          <div class="c"><div class="n amber">₹${num(t.cost)}</div><small>Waste Cost</small></div></div></div></div>
-      ${sensorCards()}
-      <h2 class="h2">Buildings</h2>
-      ${C.BUILDINGS.map(b => { const d = S.derived.building(b); return `<div class="bld glass"><h3>${b.name}</h3>${meter('Occupancy', d.occ, d.occ)}${meter('Energy Consumption', d.energy, d.energy / 3)}${meter('Waste', d.waste, d.waste * 2)}<div class="meta"><span>${I('house', 16)}${b.rooms} rooms</span><span>${b.floors} floors</span></div></div>`; }).join('')}
-      <div class="periods">${C.BASE.periods.map(p => { const kwh = p.kwh; return `<div class="per glass ${p.tone}"><div class="k">${I(p.icon, 14)}<span>${p.label}</span></div><div class="v">${num(kwh)}</div><div class="u">kWh</div><div class="cost"><b>₹${num(kwh * C.TARIFF)}</b>cost</div></div>`; }).join('')}</div>
-      <h2 class="h2 sm">${I('trophy', 20)}Floor Leaderboard</h2>${leaderboard()}
-      <h2 class="h2 sm">Hourly Occupancy Trend</h2>${trend()}`;
+        <div class="tile glass"><div class="k">${I('house', 16)}<span>Total<br>Hostels</span></div><div class="big">${C.HOSTELS.length}</div></div>${energyTile()}</div>
+      ${savingsCard()}${wifiCard()}
+      <h2 class="h2">Hostels</h2>${hostels()}`;
   }
 
   function alertCard(a, mode) {
@@ -91,7 +93,7 @@ window.V = (function () {
       ? `<div class="btns">${a.status === 'pending' ? `<button class="abtn ack" data-act="ack" data-id="${a.id}">${I('eye', 15)}Acknowledge</button>` : ''}<button class="abtn res" data-act="resolve" data-id="${a.id}">${I('circle-check', 15)}Resolve</button></div>` : '';
     return `<div class="al glass ${a.status}${guardView ? ' g' : ''}" data-id="${a.id}"><div class="top"><h3>${esc(a.room)}</h3><span class="st ${a.status}">${a.status}</span></div>
       <div class="loc">${esc(loc)}</div>${guardView ? '' : `<div class="by">Guard: ${esc(a.guard)} • ${clock(a.createdAt)}</div>`}
-      <div class="msg">${esc(a.msg || MSG)}</div>${a.ev ? `<div class="wf">${I(a.ev.kind === 'tof' ? 'scan-line' : 'wind', 13)}<span>${esc(a.ev.text)}</span></div>` : a.wifi ? `<div class="wf">${I('wifi', 13)}<span>${esc(a.wifi)}</span></div>` : ''}${guardView ? `<div class="foot2"><time>${clock(a.createdAt)}</time>${btns}</div>` : ''}</div>`;
+      <div class="msg">${esc(a.msg || MSG)}</div>${a.wifi ? `<div class="wf">${I('wifi', 13)}<span>${esc(a.wifi)}</span></div>` : ''}${guardView ? `<div class="foot2"><time>${clock(a.createdAt)}</time>${btns}</div>` : ''}</div>`;
   }
 
   function alerts() {
@@ -100,15 +102,13 @@ window.V = (function () {
       ${all.length ? all.map(a => alertCard(a, 'admin')).join('') : `<div class="empty glass">No alerts yet.</div>`}`;
   }
 
-  function reports(sel) {
-    const B = C.BASE, live = S.get().liveWasteKwh, st = S.derived.totals();
-    const avoid = B.avoidableKwh + live, co2 = B.co2;
-    return `<div class="rep glass"><h3>${I('clipboard-list', 20)}Available Reports</h3>
-      ${C.REPORTS.map(r => `<button class="ri ${sel === r.id ? 'sel' : ''}" data-act="report" data-id="${r.id}">${I(r.icon, 20)}<span class="t"><b>${r.title}</b><small>${r.sub}</small></span><span class="radio"></span></button>`).join('')}</div>
-      <div class="two"><div class="kpi glass"><div class="k"><span style="color:var(--red)">${I('triangle-alert', 17)}</span>Avoidable Waste</div><div class="v" style="color:var(--red)">${num(avoid)}<small>kWh</small></div><div class="s">This month</div></div>
-      <div class="kpi glass"><div class="k"><span style="color:var(--green)">${I('indian-rupee', 17)}</span>Total Savings</div><div class="v" style="color:var(--green)">₹${num(B.savings)}</div><div class="s">This month</div></div></div>
-      <div class="co2 glass"><h3>CO₂ Impact</h3>${meter('Monthly CO₂', String(co2.monthly), co2.monthly / 150, 'emerald')}${meter('Avoidable CO₂', String(co2.avoidable), co2.avoidable / 30, 'red')}${meter('Saved CO₂', String(co2.saved), 100, 'green')}</div>
-      <button class="det" data-act="open-class">${I('wind', 22)}<span><b>Classroom HVAC Waste Detection</b><small>CO\u2082 sensors and door counters monitoring ${C.CLASS_ROOMS.length} classrooms in real-time</small></span><span class="radio"></span></button>
+  function reports() {
+    const x = S.get().savings, co2 = x ? x.co2 : null;
+    return `<div class="two"><div class="kpi glass"><div class="k"><span style="color:var(--red)">${I('triangle-alert', 17)}</span>Avoidable Waste</div><div class="v" style="color:var(--red)">${x ? num(x.waste) : '–'}<small>units</small></div><div class="s">${x ? x.from + ' to ' + x.to : 'Add data in Savings'}</div></div>
+      <div class="kpi glass"><div class="k"><span style="color:var(--green)">${I('indian-rupee', 17)}</span>Could Be Saved</div><div class="v" style="color:var(--green)">${x ? '₹' + num(x.rupees) : '–'}</div><div class="s">${x ? 'at ₹' + x.rate.toFixed(2) + ' per unit' : 'Add data in Savings'}</div></div></div>
+      ${x ? `<div class="co2 glass"><h3>Impact</h3>${meter('Units billed', num(x.units), 100)}${meter('Units wasted', num(x.waste), x.units ? 100 * x.waste / x.units * 3 : 0, 'red')}${meter('CO₂ avoidable (kg)', num(co2), x.units ? 100 * x.waste / x.units * 3 : 0, 'emerald')}</div>` : ''}
+      <button class="det" data-act="report">${I('download', 22)}<span><b>Download savings summary</b><small>${x ? 'Totals and the rooms wasting the most, as CSV' : 'Available once a Wi-Fi file and a bill are loaded'}</small></span><span class="radio"></span></button>
+      <button class="det" data-act="open-savings">${I('indian-rupee', 22)}<span><b>Savings report</b><small>Graphs, rooms flagged and rupees wasted for the selected hostel</small></span><span class="radio"></span></button>
       <button class="det" data-act="open-wifi">${I('thermometer', 22)}<span><b>Hostel HVAC Waste Detection</b><small>Wi-Fi occupancy engine monitoring hostel rooms in real-time</small></span><span class="radio"></span></button>`;
   }
 
@@ -127,19 +127,13 @@ window.V = (function () {
 
   /* ---------- student ---------- */
   function student() {
-    const me = { floor: 'First Floor', b: 'Main Academic Block' };
-    const lb = S.derived.leaderboard(), rank = lb.findIndex(l => l.floor === me.floor && l.b === me.b) + 1, mine = lb[rank - 1];
-    const b = C.BUILDINGS[0], d = S.derived.building(b);
-    const saved = Math.max(0, (C.BASE.savings / 6) - S.get().liveWasteKwh * C.TARIFF);
+    const x = S.get().savings;
     return `<div class="stats3">
-        <div class="stat glass green"><div class="k">${I('trophy', 15)}<span>Floor<br>Rank</span></div><div class="v">#${rank}</div></div>
-        <div class="stat glass amber"><div class="k">${I('zap', 15)}<span>Floor<br>Score</span></div><div class="v">${mine.score}</div></div>
-        <div class="stat glass red"><div class="k">${I('indian-rupee', 15)}<span>Savings<br>Today</span></div><div class="v" style="font-size:24px">₹${num(saved / 30)}</div></div></div>
-      <h2 class="h2 sm">Your Floor</h2>
-      <div class="bld glass"><h3>${me.floor} • ${me.b}</h3>${meter('Occupancy', d.occ, d.occ)}${meter('Energy Consumption', d.energy, d.energy / 3)}${meter('Waste', d.waste, d.waste * 2)}</div>
-      <h2 class="h2 sm">${I('trophy', 20)}Floor Leaderboard</h2>${leaderboard(me)}
-      <h2 class="h2 sm">Hourly Occupancy Trend</h2>${trend()}`;
+        <div class="stat glass green"><div class="k">${I('indian-rupee', 15)}<span>Could Be<br>Saved</span></div><div class="v" style="font-size:min(22px,4.7vw)">${x ? '₹' + num(x.rupees) : '–'}</div></div>
+        <div class="stat glass red"><div class="k">${I('zap', 15)}<span>Units<br>Wasted</span></div><div class="v">${x ? num(x.waste) : '–'}</div></div>
+        <div class="stat glass amber"><div class="k">${I('door-open', 15)}<span>Rooms<br>Flagged</span></div><div class="v">${x ? x.flaggedRooms : '–'}</div></div></div>
+      <h2 class="h2 sm">Hostels</h2>${hostels()}`;
   }
 
-  return { login, header, tabs, overview, alerts, reports, guard, student, alertCard, esc, num, clock, MSG, ROLES };
+  return { login, header, tabs, overview, alerts, reports, guard, student, alertCard, esc, num, clock, MSG, ROLES, hostels };
 })();

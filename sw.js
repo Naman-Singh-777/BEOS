@@ -1,9 +1,9 @@
 /* Twinergy service worker: keeps the app working offline. Bump VERSION when files change. */
-const VERSION = 'twinergy-v5';
+const VERSION = 'twinergy-v6';
 const CORE = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/icons.js', 'js/config.js', 'js/engine.js', 'js/model.js', 'js/store.js', 'js/compute.js', 'js/worker.js', 'js/live.js',
-  'js/views.js', 'js/sim.js', 'js/wifi.js', 'js/sensors.js', 'js/classroom.js', 'js/app.js', 'vendor/xlsx.mini.min.js',
+  'js/views.js', 'js/sim.js', 'js/wifi.js', 'js/energy.js', 'js/app.js', 'vendor/xlsx.mini.min.js',
   'fonts/roboto-latin-400-normal.woff2', 'fonts/roboto-latin-500-normal.woff2', 'fonts/roboto-latin-700-normal.woff2',
   'assets/bg.jpg', 'assets/logo.png', 'assets/icons/icon-192.png', 'assets/icons/icon-512.png', 'assets/icons/apple-touch-icon.png',
   'sample-data/sample_rssi.xlsx', 'models/model.json',
