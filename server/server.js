@@ -7,7 +7,7 @@
  *   ALLOWED_ORIGINS    optional comma list of extra site addresses allowed to call the API (a front end that proxies /api here)
  *   NODE_ENV=production turns on Secure cookies and disables the dev login
  *   DEV_LOGIN=1        local testing only: lets you sign in without Google (ignored in production)
- *   Reminder emails: RESEND_API_KEY, MAIL_FROM, MAIL_ALLOWLIST, NOTIFY_TOKEN, NOTIFY_AUTO (see server/notify.js)
+ *   Reminder emails: the Gmail settings, MAIL_ALLOWLIST (see server/notify.js)
  */
 'use strict';
 const http = require('node:http'), fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
@@ -112,7 +112,6 @@ function createApp(opts = {}) {
   /** Who may use the site: the administrators, and students whose official @thapar.edu address is on the room allocation list. */
   const eligible = email => isAdmin(email) || (emailDomain(norm(email)) === DOMAIN && roster.map.has(norm(email)));
   const notifier = createNotifier({ db: () => db, save, roster: () => roster, blockOf, admins: cfg.admins, env: opts.env || env, sendMail: opts.sendMail, now: opts.now, allowlist: opts.mailAllowlist, pauseMs: opts.mailPauseMs });
-  const tickToken = opts.notifyToken !== undefined ? opts.notifyToken : env.NOTIFY_TOKEN || '';
 
   /* ---------- helpers ---------- */
   class HttpErr extends Error { constructor(code, msg, extra) { super(msg); this.code = code; this.extra = extra; } }
@@ -345,23 +344,6 @@ function createApp(opts = {}) {
     if (p === '/api/admin/notify') {
       needAdmin(req); only('GET'); return send(req, res, 200, notifier.status(url.searchParams.get('email')));
     }
-    if (p === '/api/admin/notify/run') {
-      const s = needAdmin(req); only('POST'); const b = await readJson(req); limit('notify:' + s.user.email, 12, 3600e3, 'Too many reminder runs. Try again later.');
-      const slots = b.slot === 'due' || b.slot == null ? undefined : Number.isInteger(b.slot) && b.slot >= 0 && b.slot <= 2 ? [b.slot] : null;
-      if (slots === null) throw new HttpErr(400, 'slot must be 0, 1, 2 or "due".');
-      if (!db.published) throw new HttpErr(409, 'Publish the results first.');
-      notifier.run({ slots, force: b.force === true }).catch(e => console.error('reminders:', e && e.message));
-      return send(req, res, 202, { started: true });
-    }
-    if (p === '/api/notify/tick') {                                                         // for a scheduler: Authorization: Bearer <NOTIFY_TOKEN>
-      only('POST'); if (!tickToken || tickToken.length < 16) throw new HttpErr(404, 'Not found.');
-      limit('tick:' + ipOf(req), 30, 3600e3, 'Too many requests.');
-      const given = Buffer.from(sha(String(req.headers.authorization || '').replace(/^Bearer\s+/i, ''))), want = Buffer.from(sha(tickToken));
-      if (!crypto.timingSafeEqual(given, want)) throw new HttpErr(401, 'Not allowed.');
-      if (!db.published) return send(req, res, 200, { slots: [], note: 'Nothing published yet.' });
-      const slots = notifier.dueSlots(); notifier.run({}).catch(e => console.error('reminders:', e && e.message));
-      return send(req, res, 202, { started: slots.length > 0, slots });
-    }
     throw new HttpErr(404, 'Not found.');
   }
 
@@ -399,6 +381,5 @@ function createApp(opts = {}) {
 module.exports = { createApp, blockOf, DEFAULT_ADMINS, hashPassword, loadRoster, parseCsv };
 if (require.main === module) {
   const app = createApp(), port = +process.env.PORT || 8080;
-  if (process.env.NOTIFY_AUTO !== '0') setInterval(() => app.notify.tick().catch(e => console.error('reminders:', e && e.message)), 60e3).unref();
   app.server.listen(port, process.env.HOST || '0.0.0.0', () => console.log(`Twinergy on http://localhost:${port}` + (app.cfg.clientId ? '' : ' (GOOGLE_CLIENT_ID not set: Google sign-in is off)') + (app.cfg.devLogin ? ' [DEV LOGIN ON]' : '')));
 }

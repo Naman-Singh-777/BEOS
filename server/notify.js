@@ -4,15 +4,11 @@
  *   Watch block, room empty           : the same message once a day (9:00)
  *   Repeat offender or Watch block, room in use : "PLEASE SAVE ELECTRICITY ..." once a day (14:00)
  *   Normal block                      : how much the block saved each day, and to keep it up, once a day (19:00)
- * Times are India time. Nothing leaves the server unless MAIL_PROVIDER is set up AND the address is in MAIL_ALLOWLIST;
- * everything else is only written to the outbox log. Settings (environment):
- *   GMAIL_CLIENT_ID (or GOOGLE_CLIENT_ID), GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN, GMAIL_USER
- *                               send from a Gmail account through the Gmail API over HTTPS (default sender wifi.administrator@gmail.com)
- *   RESEND_API_KEY, MAIL_FROM   or send through Resend's HTTPS API (Render's free plan blocks SMTP, so both use HTTPS)
- *   MAIL_ALLOWLIST              comma list of addresses that may receive real mail, or * for everyone (default: the administrators)
- *   NOTIFY_TOKEN                lets a scheduler call POST /api/notify/tick (Authorization: Bearer <token>)
- *   NOTIFY_AUTO=0               turns off the clock check that runs every minute inside the server (on by default)
- * When results are published, every student in a labelled block gets a first message straight away. The time slots follow. */
+ * Nothing leaves the server unless the Gmail settings exist AND the address is in MAIL_ALLOWLIST (default: the administrators; a * in the
+ * environment is ignored, so generated student addresses are never mailed). Mail goes out the moment results are published. There are no timed rounds.
+ *   GMAIL_CLIENT_ID (or GOOGLE_CLIENT_ID), GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN, GMAIL_USER   send through the Gmail API
+ *   RESEND_API_KEY, MAIL_FROM   or send through Resend's HTTPS API
+ *   MAIL_ALLOWLIST              comma list of addresses that may receive real mail (default: the administrators) */
 'use strict';
 
 const SLOT_HOURS = [9, 14, 19];                                   // India time
@@ -124,7 +120,8 @@ function gmailSender(env, fetchImpl) {
 
 function createNotifier(o) {
   const env = o.env || process.env, sendMail = o.sendMail !== undefined ? o.sendMail : gmailSender(env, o.fetch) || resendSender(env), now = o.now || Date.now, tz = o.tz != null ? o.tz : TZ_MIN, pause = o.pauseMs != null ? o.pauseMs : 120;
-  const raw = o.allowlist || (env.MAIL_ALLOWLIST ? env.MAIL_ALLOWLIST.split(',') : o.admins), all = raw.map(s => String(s).trim().toLowerCase()).includes('*'), allow = new Set(raw.map(s => String(s).trim().toLowerCase()).filter(Boolean));
+  const fromEnv = env.MAIL_ALLOWLIST ? env.MAIL_ALLOWLIST.split(',').filter(x => x.trim() && x.trim() !== '*') : [], raw = o.allowlist || (fromEnv.length ? fromEnv : o.admins),   // an environment setting can never open mail to everyone
+     all = raw.map(s => String(s).trim().toLowerCase()).includes('*'), allow = new Set(raw.map(s => String(s).trim().toLowerCase()).filter(Boolean));
   const log = () => (o.db().mailLog || (o.db().mailLog = {}));
   let running = null;
   const counts = rcs => rcs.reduce((a, r) => { if (r.kind) a[r.kind] = (a[r.kind] || 0) + 1; return a; }, {});
@@ -134,14 +131,13 @@ function createNotifier(o) {
     const t = now(), today = istDate(t, tz), res = { date: today, slots, sent: 0, outbox: 0, held: 0, skipped: 0, failed: 0 }, L = log();
     const adm = new Set((o.admins || []).map(a => String(a).toLowerCase()));
     let rcs = recipients(pub, o.roster().map, o.blockOf).filter(r => r.kind);
-    if (first) rcs = rcs.filter(r => r.label === 'repeat');                                      // right after publishing only the repeat offenders are mailed; watch and normal blocks wait for their time slots
     rcs.sort((a, b) => (adm.has(b.email) ? 1 : 0) - (adm.has(a.email) ? 1 : 0));                 // administrators first, so a long run reaches them at once
     const lastMail = new Map(); for (const k of Object.keys(L)) { const e = L[k]; if (e.status !== 'failed' && (lastMail.get(e.to) || 0) < e.at) lastMail.set(e.to, e.at); }
     for (const slot of first ? [-1] : slots) for (const rc of rcs) {
       if (!first && !SLOTS_BY_KIND[rc.kind].includes(slot)) continue;
       const key = `${today}|${first ? 'P' : slot}|${rc.email}`, prev = L[key];
-      if (prev && prev.status !== 'failed' && !force) { res.skipped++; continue; }
-      if (!force && (lastMail.get(rc.email) || 0) && t - lastMail.get(rc.email) < GAP_MIN * 60000 && t > lastMail.get(rc.email)) { res.skipped++; continue; }
+      if (!first && prev && prev.status !== 'failed' && !force) { res.skipped++; continue; }
+      if (!first && !force && (lastMail.get(rc.email) || 0) && t - lastMail.get(rc.email) < GAP_MIN * 60000 && t > lastMail.get(rc.email)) { res.skipped++; continue; }
       const m = compose(rc, pub), entry = { at: t, slot, to: rc.email, room: rc.room, kind: rc.kind, subject: m.subject, status: 'outbox' };
       if (!all && !allow.has(rc.email)) entry.status = 'held';
       else if (sendMail) {
@@ -156,6 +152,7 @@ function createNotifier(o) {
   }
   /** one run at a time; a second call while one is running returns the same promise */
   function run(opts) {
+    if (!o.schedule) return Promise.resolve({ slots: [], note: 'Timed reminders are switched off. Mail goes out when results are published.' });
     const slots = (opts && opts.slots) || dueSlots(now(), tz); if (!slots.length) return Promise.resolve({ slots: [], note: 'No reminder time is open right now.' });
     if (running) return running;
     running = execute(slots, !!(opts && opts.force)).finally(() => { running = null; });

@@ -13,7 +13,7 @@ const roster = () => new Map([['a@x.edu', { name: 'asha rao', room: '101' }], ['
   ['f@x.edu', { name: 'Farid', room: '117' }], ['g@x.edu', { name: 'Gia', room: '118' }], ['h@x.edu', { name: 'Hari', room: '125' }]]);
 const mk = (over = {}) => {
   const db = { published: pub(), mailLog: {} }, sent = [], clock = { t: ist(DAY, 9, 5) };
-  const n = N.createNotifier(Object.assign({ db: () => db, save: () => {}, roster: () => ({ map: roster() }), blockOf, admins: ['admin@x.edu'], env: {}, allowlist: ['*'], pauseMs: 0, now: () => clock.t, sendMail: async m => { sent.push(m); return 'id'; } }, over));
+  const n = N.createNotifier(Object.assign({ schedule: true, db: () => db, save: () => {}, roster: () => ({ map: roster() }), blockOf, admins: ['admin@x.edu'], env: {}, allowlist: ['*'], pauseMs: 0, now: () => clock.t, sendMail: async m => { sent.push(m); return 'id'; } }, over));
   return { n, db, sent, clock };
 };
 const kinds = () => Object.fromEntries(N.recipients(pub(), roster(), blockOf).map(r => [r.email[0], r.kind]));
@@ -115,32 +115,18 @@ test('publishing keeps the label data and drops anything malformed', async () =>
     assert.equal(b.j.cat, 'repeat'); assert.equal(b.j.winDays, 30); assert.equal(JSON.stringify(b.j).includes('"rooms":{'), false, 'students never receive room occupancy');
   } finally { await t.close(); }
 });
-test('only administrators can see or run reminders', async () => {
+test('only administrators can see the mail log, and the timer endpoints are gone', async () => {
   const t = await boot();
   try {
     const adm = await t.as('nsingh1_be23@thapar.edu', 'admin'), stu = await t.as('asha@thapar.edu');
-    assert.equal((await t.call('GET', '/api/admin/notify')).s, 401); assert.equal((await t.call('GET', '/api/admin/notify', { jar: stu })).s, 403); assert.equal((await t.call('POST', '/api/admin/notify/run', { jar: stu, body: {} })).s, 403);
-    assert.equal((await t.call('POST', '/api/admin/notify/run', { jar: adm, body: {} })).s, 409, 'nothing published yet');
+    assert.equal((await t.call('GET', '/api/admin/notify')).s, 401); assert.equal((await t.call('GET', '/api/admin/notify', { jar: stu })).s, 403);
     await t.call('POST', '/api/admin/publish', { jar: adm, body: { results: fullPub() } }); await t.app.notify.idle();
-    const first = t.sent.length; assert.ok(t.sent.some(m => m.to === 'asha@thapar.edu') && first >= 1, 'the first message goes out as soon as results are published');
-    assert.equal((await t.call('POST', '/api/admin/notify/run', { jar: adm, body: { slot: 7 } })).s, 400); t.clock.t += 600000;
-    const r = await t.call('POST', '/api/admin/notify/run', { jar: adm, body: { slot: 'due' } }); assert.equal(r.s, 202); await t.app.notify.idle();
+    assert.ok(t.sent.some(m => m.to === 'asha@thapar.edu'), 'mail goes out as soon as results are published');
     const st = (await t.call('GET', '/api/admin/notify?email=asha@thapar.edu', { jar: adm })).j; assert.equal(st.published, true); assert.ok(st.recent.length >= 1); assert.equal(st.preview.kind, 'repeat_empty');
-    assert.equal(t.sent.length, first, 'a student is not mailed twice within minutes');
+    assert.equal((await t.call('POST', '/api/admin/notify/run', { jar: adm, body: {} })).s, 404); assert.equal((await t.call('POST', '/api/notify/tick', { headers: { authorization: 'Bearer a-long-enough-token-value' } })).s, 404);
+    const base = t.sent.length; t.clock.t = ist(DAY, 9, 30); await new Promise(r => setTimeout(r, 150)); assert.equal(t.sent.length, base, 'nothing is sent at 9:00, 14:00 or 19:00');
   } finally { await t.close(); }
 });
-test('the scheduler endpoint needs the token and runs only the slot that is open', async () => {
-  const t = await boot();
-  try {
-    const adm = await t.as('nsingh1_be23@thapar.edu', 'admin'); t.clock.t = ist(DAY, 4, 0); await t.call('POST', '/api/admin/publish', { jar: adm, body: { results: fullPub() } }); await t.app.notify.idle(); const base = t.sent.length;
-    assert.equal((await t.call('POST', '/api/notify/tick')).s, 401); assert.equal((await t.call('POST', '/api/notify/tick', { headers: { authorization: 'Bearer wrong-wrong-wrong-wrong' } })).s, 401);
-    const ok = { authorization: 'Bearer a-long-enough-token-value' };
-    t.clock.t = ist(DAY, 13, 0); const closed = await t.call('POST', '/api/notify/tick', { headers: ok }); assert.equal(closed.s, 202); assert.equal(closed.j.started, false); await t.app.notify.idle(); assert.equal(t.sent.length, base);
-    t.clock.t = ist(DAY, 9, 30); const open = await t.call('POST', '/api/notify/tick', { headers: ok }); assert.deepEqual(open.j, { started: true, slots: [0] }); await t.app.notify.idle(); assert.deepEqual(t.sent.slice(base).map(m => m.to), ['asha@thapar.edu']);
-  } finally { await t.close(); }
-  const off = await boot({ notifyToken: '' }); try { assert.equal((await off.call('POST', '/api/notify/tick', { headers: { authorization: 'Bearer x' } })).s, 404, 'no token set, no endpoint'); } finally { await off.close(); }
-});
-
 test('the Gmail sender gets a token, then posts a base64url MIME message from the configured account', async () => {
   const calls = [], fetchImpl = async (u, i) => { calls.push([u, i]); return u.includes('oauth2') ? { ok: true, json: async () => ({ access_token: 'tok', expires_in: 3600 }) } : { ok: true, json: async () => ({ id: 'm1' }) }; };
   assert.equal(N.gmailSender({}, fetchImpl), null, 'no credentials, no sender');
@@ -155,9 +141,14 @@ test('the Gmail sender gets a token, then posts a base64url MIME message from th
   const parts = mime.split(/--twinergy_\w+/).filter(p => p.includes('base64')); assert.equal(Buffer.from(parts[0].split('\r\n\r\n')[1].replace(/\s+/g, ''), 'base64').toString(), 'Hello there');
   const bad = N.gmailSender({ GMAIL_CLIENT_ID: 'id', GMAIL_CLIENT_SECRET: 'sec', GMAIL_REFRESH_TOKEN: 'ref' }, async () => ({ ok: false, status: 400 })); await assert.rejects(bad({ to: 'a@b.c', subject: 's', text: 't', html: 'h' }), /refused/);
 });
-test('publishing mails the repeat offenders at once, and the next slot does not repeat it', async () => {
+test('publishing mails everyone on the allowlist at once, every time', async () => {
   const { n, sent, clock } = mk(); clock.t = ist(DAY, 8, 0);
-  const r = await n.onPublish(); assert.equal(r.failed, 0); assert.equal(sent.length, 3, 'only the students in the repeat offender block'); assert.deepEqual(sent.map(m => m.to).sort(), ['a@x.edu', 'b@x.edu', 'c@x.edu']);
-  clock.t = ist(DAY, 9, 5); await n.tick(); assert.equal(sent.length, 4, 'the 9:00 slot adds only the empty room in the watch block; the repeat offenders are not mailed again within the gap');
-  clock.t = ist(DAY, 14, 5); await n.tick(); assert.ok(sent.length > 3, 'later slots carry on'); await n.onPublish(); const after = sent.length; await n.onPublish(); assert.equal(sent.length, after, 'publishing twice in a day does not mail twice');
+  const r = await n.onPublish(); assert.equal(r.failed, 0); assert.equal(sent.length, 7, 'every student in a labelled block');
+  await n.onPublish(); assert.equal(sent.length, 14, 'each publish sends again');
+});
+test('a * in the environment never opens mail to everyone, and nothing runs on a timer', async () => {
+  const { n, sent } = mk({ allowlist: null, env: { MAIL_ALLOWLIST: '*' }, admins: ['a@x.edu'] }); await n.onPublish();
+  assert.deepEqual(sent.map(m => m.to), ['a@x.edu'], 'only the address that is also an administrator');
+  const off = N.createNotifier({ db: () => ({ published: pub(), mailLog: {} }), save: () => {}, roster: () => ({ map: roster() }), blockOf, admins: ['a@x.edu'], env: {}, sendMail: async () => 'id', now: () => ist(DAY, 9, 5) });
+  assert.match((await off.tick()).note, /switched off/);
 });

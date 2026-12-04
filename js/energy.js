@@ -435,7 +435,7 @@ window.Energy = (function () {
     const demoTag = r.demo ? `<p class="note demo">${I('flask-conical', 15)}Random sample data, made up for this preview. Add your Wi-Fi file and bill above and press Process data to see your own results.</p>` : '';
     return `${demoTag}<div class="rhd"><h2 class="h2 sm">${I('indian-rupee', 20)}Savings report</h2><span class="tag occ">${esc(r.hostel)} · ${md(r.cols.from)} to ${md(r.cols.to)} · ${r.gran === 'month' ? 'monthly' : 'daily'} bill</span></div>
       ${pubBar()}
-      <div class="kpis">${kpi('g', 'indian-rupee', '₹' + nf(t.rupees), 'Could be saved', `₹${nf(t.rupeesPer)} per ${u} · ${nf(t.pct, 1)}% of the bill`)}
+      <div class="kpis">${kpi('g', 'indian-rupee', '₹' + nf(t.rupees), 'Potential savings', `₹${nf(t.rupeesPer)} per ${u} · ${nf(t.pct, 1)}% of the bill`)}
         ${kpi('r', 'zap', nf(t.waste), 'Units wasted', `${nf(t.wastePer)} per ${u} · over ${t.nDays} ${u}s`)}
         ${kpi('t', 'activity', nf(t.billU), 'Units used', `${nf(t.usedPer)} per ${u} · peak ${nf(t.peakUnits)} in a ${u}`)}
         ${kpi('a', 'building-2', `${t.flaggedBlocks} of ${r.totalBlocks}`, 'Room groups flagged', `groups of ${r.blockSize} rooms whose bill stayed high while mostly empty, on 1 day in 4 or more`)}

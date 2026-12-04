@@ -47,12 +47,14 @@ node --test tests/offenders.test.js
 
 Reminders run on the server only. There is no screen for them in the app.
 
-When an administrator publishes, every student in a repeat offender block gets a first message straight away (administrators first). Watch and normal blocks hear at their time slots. After that the server sends rounds at 09:00, 14:00 and 19:00 India time. A room counts as empty when its occupancy on the latest day is under 10%. No student gets two messages within 150 minutes.
+When an administrator presses Publish to students, the server mails every student on the allowlist at once, every time. There are no timed rounds. A room counts as empty when its occupancy on the latest day is under 10%.
 
-- Repeat offender block and the room is empty: "please turn off lights and AC when you leave the room", three times a day.
-- Watch block and the room is empty: the same reminder, once a day.
-- Everyone else in a Watch or Repeat offender block: "PLEASE SAVE ELECTRICITY AND SWITCH OFF LIGHTS AND ACS WHEN U LEAVE THE ROOM." once a day.
-- Normal block: a note on how much electricity the block saved per day, with a request to keep it up, once a day at 19:00. Saved per day is the block's baseline (the most a room used in a day in the bill, times its rooms) minus its average daily units, priced at the unit rate.
+- Repeat offender block and the room is empty: "please turn off lights and AC when you leave the room".
+- Watch block and the room is empty: the same reminder.
+- Everyone else in a Watch or Repeat offender block: "PLEASE SAVE ELECTRICITY AND SWITCH OFF LIGHTS AND ACS WHEN U LEAVE THE ROOM."
+- Normal block: a note on how much electricity the block saved per day, with a request to keep it up. Saved per day is the block's baseline (the most a room used in a day in the bill, times its rooms) minus its average daily units, priced at the unit rate.
+
+A report from the Floors page is also mailed to nsingh1_be23@thapar.edu and wifi.administrator@gmail.com.
 
 Mail goes out from wifi.administrator@gmail.com through the Gmail API, which works over HTTPS, so it runs on Render's free plan (that plan blocks SMTP). Set these on the server:
 
@@ -61,13 +63,9 @@ Mail goes out from wifi.administrator@gmail.com through the Gmail API, which wor
 | `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN` | The OAuth client secret and a refresh token for wifi.administrator@gmail.com with the `gmail.send` scope. The client ID is `GOOGLE_CLIENT_ID`, or set `GMAIL_CLIENT_ID`. |
 | `GMAIL_USER` | Optional. The sending address, wifi.administrator@gmail.com by default. |
 | `RESEND_API_KEY`, `MAIL_FROM` | Used instead when the Gmail settings are missing. |
-| `MAIL_ALLOWLIST` | Comma separated addresses that may receive real mail, or `*`. It defaults to the administrators. |
-| `NOTIFY_TOKEN` | At least 16 characters. Lets a scheduler call `POST /api/notify/tick` with `Authorization: Bearer <token>`. |
-| `NOTIFY_AUTO=0` | Turns off the clock check that runs inside the server every minute. |
+| `MAIL_ALLOWLIST` | Comma separated addresses that may receive real mail. It defaults to the administrators. A `*` here is ignored. |
 
-To get the refresh token, sign in as wifi.administrator@gmail.com in the Google OAuth Playground, use your own OAuth client (gear icon), authorize the `https://www.googleapis.com/auth/gmail.send` scope and exchange the code. Until these settings exist every message is only written to the server's outbox. With them set, mail goes only to addresses on `MAIL_ALLOWLIST`, so the invented student addresses are never mailed unless you set `*`.
-
-The Render free plan sleeps when idle, and a sleeping server cannot run its own timer. `.github/workflows/notify.yml` wakes it at the three times by calling the tick endpoint when the repository secret `NOTIFY_TOKEN` is set.
+To get the refresh token, sign in as wifi.administrator@gmail.com in the Google OAuth Playground, use your own OAuth client (gear icon), authorize the `https://www.googleapis.com/auth/gmail.send` scope and exchange the code. Until these settings exist every message is only written to the server's outbox. With them set, mail goes only to addresses on `MAIL_ALLOWLIST`, so the invented student addresses are never mailed.
 
 ## Rooms, sign-in and roles
 
