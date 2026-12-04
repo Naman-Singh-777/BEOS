@@ -4,7 +4,7 @@ window.Store = (function () {
   const defaults = () => ({
     theme: 'light', session: null, tab: 'overview',
     alerts: [], rooms: {}, savings: null, hvacOff: {}, cooldown: {}, liveWasteKwh: 0,
-    settings: { windowMin: 5, smooth: true, assumeHvac: true, minStreak: 2, mode: 'off', url: '', pollSec: 10, rate: 0, hostelRooms: 464, minMin: 15, blockSize: 8 },
+    settings: { windowMin: 5, smooth: true, assumeHvac: true, minStreak: 2, mode: 'off', url: '', pollSec: 10, rate: 10, hostelRooms: 464, minMin: 15, blockSize: 8 },
     demoStartedAt: 0,
   });
   let st = defaults(), model = null;
@@ -13,15 +13,15 @@ window.Store = (function () {
   function safe(fn) { try { return fn(); } catch (e) { return null; } }
   function load() {
     const raw = safe(() => localStorage.getItem(KEY));
-    if (raw) { const o = safe(() => JSON.parse(raw)); if (o) { st = Object.assign(defaults(), o); st.settings = Object.assign(defaults().settings, o.settings || {}); } }
+    if (raw) { const o = safe(() => JSON.parse(raw)); if (o) { delete o.session; st = Object.assign(defaults(), o); st.settings = Object.assign(defaults().settings, o.settings || {}); } }
     const m = safe(() => localStorage.getItem(MODEL_KEY)); if (m) model = safe(() => JSON.parse(m));
   }
   let saveTimer = 0;
   function save() {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => safe(() => {
-      const { theme, session, alerts, hvacOff, cooldown, liveWasteKwh, settings, savings } = st;
-      localStorage.setItem(KEY, JSON.stringify({ theme, session, alerts, hvacOff, cooldown, liveWasteKwh, settings, savings }));
+      const { theme, alerts, hvacOff, cooldown, liveWasteKwh, settings, savings } = st;      // the signed-in user is never stored in the browser
+      localStorage.setItem(KEY, JSON.stringify({ theme, alerts, hvacOff, cooldown, liveWasteKwh, settings, savings }));
     }), 150);
   }
   function emit(kind) { subs.forEach(f => f(kind)); }
@@ -35,7 +35,7 @@ window.Store = (function () {
     const loc = window.locateRoom(room, extra && extra.meta);
     const a = Object.assign({
       id: 'a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
-      room, building: loc.building, floor: loc.floor, guard: loc.guard, status: 'pending',
+      room, building: loc.building, floor: loc.floor, status: 'pending',
       createdAt: Date.now(), source: 'pipeline',
     }, extra && extra.alert);
     st.alerts.unshift(a); save(); emit('alerts'); return a;
@@ -47,7 +47,7 @@ window.Store = (function () {
   function resolve(id, by) {
     const a = st.alerts.find(x => x.id === id);
     if (a && a.status !== 'resolved') {
-      a.status = 'resolved'; a.resolvedAt = Date.now(); a.resolvedBy = by || 'guard';
+      a.status = 'resolved'; a.resolvedAt = Date.now(); a.resolvedBy = by || 'admin';
       st.hvacOff[a.room] = true; st.cooldown[a.room] = Date.now() + 10 * 60 * 1000;
       save(); emit('alerts');
     }

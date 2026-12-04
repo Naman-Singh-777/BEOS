@@ -23,7 +23,7 @@
   <div class="bg"></div><div class="veil"></div>
   <main class="screen" id="screen"></main>
   <button class="fab" data-act="settings" aria-label="Settings"></button>
-  <div class="scrim" id="scrim"></div><section class="sheet" id="sheet" aria-modal="true" role="dialog"></section>
+  <div class="scrim" id="scrim"></div><section class="sheet" id="sheet" aria-modal="true" role="dialog" aria-label="Details"></section>
   <div class="toast" id="toast" role="status"></div>
 </div></div>
 <noscript>Twinergy needs JavaScript.</noscript>
@@ -33,14 +33,13 @@
 <script src="js/model.js"></script>
 <script src="js/store.js"></script>
 <script src="js/compute.js"></script>
-<script src="js/live.js"></script>
+<script src="js/api.js"></script>
 <script src="js/views.js"></script>
-<script src="js/sim.js"></script>
+<script src="js/student.js"></script>
+<script src="js/floors.js"></script>
 <script src="js/wifi.js"></script>
 <script src="js/energy.js"></script>
 <script src="js/app.js"></script>
-<script>
-if ("serviceWorker" in navigator && (location.protocol === "https:" || location.search.includes("sw"))) window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
-</script>
+<script src="js/boot.js"></script>
 </body>
 </html>

@@ -8,39 +8,51 @@ window.V = (function () {
 
   /* ---------- login ---------- */
   const ROLES = [
-    { id: 'student', name: 'Student', sub: 'View floor energy, savings & rankings', icon: 'graduation-cap', label: 'Student' },
-    { id: 'guard', name: 'Security Guard', sub: 'Receive & resolve HVAC waste alerts', icon: 'shield-check', label: 'Security Guard' },
+    { id: 'student', name: 'Student', sub: 'See your own block\u2019s electricity use and waste', icon: 'graduation-cap', label: 'Student' },
     { id: 'admin', name: 'Administrator', sub: 'Full system overview & control', icon: 'settings', label: 'Administrator' },
   ];
-  function login(sel, signing, dark) {
-    const r = ROLES.find(x => x.id === sel);
-    return `<div class="login">
-      <div class="brand"><img class="logo" src="assets/logo.png" alt="CoE DSAI logo"><div><h1>Twinergy</h1><div class="coe">CoE | DSAI</div><div class="tagline">Smart Energy for Smart Campuses</div></div></div>
-      <div class="hero glass">${I('leaf', 15)}<h2>Occupancy-Aware Energy Optimization</h2><p>Detect energy waste, reduce costs, and minimize carbon footprint across your campus.</p></div>
-      <button class="google" data-act="google" ${signing ? 'disabled' : ''}>${I('eye', 20)}<span>${signing ? 'Signing in...' : 'Continue with Google'}</span></button>
-      <div class="or"><span>or</span></div>
+  const brand = () => `<div class="brand"><img class="logo" src="assets/logo.png" alt="CoE DSAI logo"><div><h1>Twinergy</h1><div class="coe">CoE | DSAI</div><div class="tagline">Smart Energy for Smart Campuses</div></div></div>
+      <div class="hero glass">${I('leaf', 15)}<h2>Occupancy-Aware Energy Optimization</h2><p>Detect energy waste, reduce costs, and minimize carbon footprint across your campus.</p></div>`;
+  const foot = dark => `<button class="themebtn" data-act="theme">${I(dark ? 'sun' : 'moon', 18)}<span>${dark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}</span></button>
+      <div class="foot">v1.0.0 • Made with ${I('leaf', 14)} for Thapar Institute</div>`;
+  function login(a, dark) {
+    const err = a.err ? `<div class="err" role="alert">${esc(a.err)}</div>` : '';
+    if (a.state === 'loading') return `<div class="login">${brand()}<p class="note" style="text-align:center">Checking your session…</p>${foot(dark)}</div>`;
+    if (a.state === 'out') {
+      const cfg = a.cfg || {}, ready = !!cfg.googleClientId;
+      return `<div class="login">${brand()}<div class="lbl">Sign in</div>
+      <button class="google" data-act="google" ${a.busy || !ready ? 'disabled' : ''}>${I('eye', 20)}<span>${a.busy ? 'Signing in...' : 'Continue with Google'}</span></button>
+      <p class="note" style="text-align:center">Sign in with your Google account. You choose your role on the next page.</p>
+      ${!ready && !cfg.devLogin ? `<div class="err">Google sign-in is not set up on this server yet.</div>` : ''}${err}
+      ${cfg.devLogin ? `<div class="devbox"><b>Local testing only</b><input class="field" id="dev-email" type="email" placeholder="email" autocomplete="off"><button class="btn sm" data-act="devlogin">Sign in without Google</button></div>` : ''}
+      ${foot(dark)}</div>`;
+    }
+    const u = a.user, role = ROLES.find(x => x.id === u.allowedRole), r = a.sel === role.id ? role : null;
+    if (a.state === 'room') return `<div class="login">${brand()}<div class="lbl">Your room</div>
+      <div class="card glass roomcard"><p class="d">Enter your hostel room number once, for example <b>755</b>. We use it to find the block of rooms that share your electricity supply. You can\u2019t change it afterwards.</p>
+      <label class="fl" for="rm-in">Room number</label><input class="field" id="rm-in" inputmode="numeric" maxlength="3" autocomplete="off" placeholder="755" aria-describedby="rm-err">
+      <div id="rm-err">${err}</div><button class="cta" data-act="room-go" ${a.busy ? 'disabled' : ''}>${a.busy ? 'Checking...' : 'Show my block'}</button></div>
+      <button class="themebtn" data-act="logout">${I('log-out', 18)}<span>Sign out</span></button>${foot(dark)}</div>`;
+    return `<div class="login">${brand()}<div class="signed">${I('user', 16)}<span>Signed in as <b>${esc(u.email)}</b></span><button class="linkbtn" data-act="logout">Not you?</button></div>
       <div class="lbl">Select Role</div>
-      <div class="roles">${ROLES.map(x => `<button class="role ${sel === x.id ? 'sel' : ''}" data-act="role" data-role="${x.id}" aria-pressed="${sel === x.id}">${I(x.icon, 26, 'lead')}<span class="t"><b>${x.name}</b><small>${x.sub}</small></span><span class="radio"></span></button>`).join('')}</div>
-      <button class="cta" data-act="cta" ${sel ? '' : 'disabled'}>${r ? 'Continue as ' + r.label : 'Select a role to continue'}</button>
-      <button class="themebtn" data-act="theme">${I(dark ? 'sun' : 'moon', 18)}<span>${dark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}</span></button>
-      <div class="foot">v1.0.0 • Made with ${I('leaf', 14)} for Thapar Institute</div>
-    </div>`;
+      <div class="roles"><button class="role ${a.sel === role.id ? 'sel' : ''}" data-act="role" data-role="${role.id}" aria-pressed="${a.sel === role.id}">${I(role.icon, 26, 'lead')}<span class="t"><b>${role.name}</b><small>${role.sub}</small></span><span class="radio"></span></button></div>
+      ${err}<button class="cta" data-act="cta" ${a.sel && !a.busy ? '' : 'disabled'}>${a.busy ? 'Please wait...' : r ? 'Continue as ' + r.label : 'Select a role to continue'}</button>${foot(dark)}</div>`;
   }
 
   /* ---------- chrome ---------- */
-  function header(role, dark) {
-    const u = C.USERS[role], pend = S.q.pending().length;
+  function header(role, dark, who) {
+    who = who || {}; const pend = S.q.pending().length;
     const bell = role === 'admin' ? `<button class="iconbtn ${pend ? '' : 'dim'}" data-act="bell" aria-label="Alerts">${I('bell', 22)}${pend ? `<span class="badge">${pend}</span>` : ''}</button>` : '';
     const sub = role === 'admin'
-      ? `${I('users', 17)}<span>${Object.keys(C.GUARDS).length} users</span><span class="dot">•</span>${I('house', 17)}<span>Hostel A</span>`
-      : role === 'guard' ? `${I('shield-check', 15)}<span>Assigned: ${esc(window.hostelName())}</span>` : `${I('graduation-cap', 16)}<span>Student • Thapar Institute</span>`;
-    return `<header class="hdr"><div class="who"><img class="logo" src="assets/logo.png" alt=""><div style="min-width:0"><div class="coe">CoE | DSAI</div><h1>${esc(u.name)}</h1></div></div>
+      ? `${I('user', 17)}<span>${esc(who.email || 'Administrator')}</span><span class="dot">•</span>${I('house', 17)}<span>Hostel A</span>`
+      : `${I('graduation-cap', 16)}<span>Student${who.block ? ' • Floor ' + who.block.floor + ' · Block ' + who.block.index : ''}</span>`;
+    return `<header class="hdr"><div class="who"><img class="logo" src="assets/logo.png" alt=""><div style="min-width:0"><div class="coe">CoE | DSAI</div><h1>${esc(who.name || (role === 'admin' ? 'Administrator' : 'Student'))}</h1></div></div>
       <div class="acts">${bell}<button class="iconbtn" data-act="theme" aria-label="Toggle theme">${I(dark ? 'sun' : 'moon', 22)}</button><button class="iconbtn dim" data-act="logout" aria-label="Log out">${I('log-out', 21)}</button></div>
       <div class="sub">${sub}</div></header>`;
   }
   function tabs(active) {
     const p = S.q.pending().length;
-    const list = [['overview', 'Overview', 'chart-column'], ['wifi', 'Wi-Fi', 'wifi'], ['savings', 'Savings', 'indian-rupee'], ['alerts', 'Alerts' + (p ? ` (${p})` : ''), 'bell'], ['reports', 'Reports', 'file-text']];
+    const list = [['overview', 'Overview', 'chart-column'], ['wifi', 'Wi-Fi', 'wifi'], ['savings', 'Savings', 'indian-rupee'], ['floors', 'Floors', 'layers'], ['alerts', 'Alerts' + (p ? ` (${p})` : ''), 'bell'], ['reports', 'Reports', 'file-text']];
     return `<nav class="tabs" role="tablist">${list.map(([id, l, ic]) => `<button class="tab ${active === id ? 'on' : ''}" role="tab" aria-selected="${active === id}" data-act="tab" data-tab="${id}"><span class="tic">${I(ic, 20)}</span>${l}</button>`).join('')}</nav>`;
   }
 
@@ -86,20 +98,18 @@ window.V = (function () {
       <h2 class="h2">Hostels</h2>${hostels()}`;
   }
 
-  function alertCard(a, mode) {
-    const guardView = mode === 'guard';
-    const loc = guardView ? `${a.floor} • ${a.building}` : `${a.building} • ${a.floor}`;
-    const btns = guardView && a.status !== 'resolved'
+  function alertCard(a) {
+    const btns = a.status !== 'resolved'
       ? `<div class="btns">${a.status === 'pending' ? `<button class="abtn ack" data-act="ack" data-id="${a.id}">${I('eye', 15)}Acknowledge</button>` : ''}<button class="abtn res" data-act="resolve" data-id="${a.id}">${I('circle-check', 15)}Resolve</button></div>` : '';
-    return `<div class="al glass ${a.status}${guardView ? ' g' : ''}" data-id="${a.id}"><div class="top"><h3>${esc(a.room)}</h3><span class="st ${a.status}">${a.status}</span></div>
-      <div class="loc">${esc(loc)}</div>${guardView ? '' : `<div class="by">Guard: ${esc(a.guard)} • ${clock(a.createdAt)}</div>`}
-      <div class="msg">${esc(a.msg || MSG)}</div>${a.wifi ? `<div class="wf">${I('wifi', 13)}<span>${esc(a.wifi)}</span></div>` : ''}${guardView ? `<div class="foot2"><time>${clock(a.createdAt)}</time>${btns}</div>` : ''}</div>`;
+    return `<div class="al glass ${a.status}" data-id="${a.id}"><div class="top"><h3>${esc(a.room)}</h3><span class="st ${a.status}">${a.status}</span></div>
+      <div class="loc">${esc(a.building)} • ${esc(a.floor)}</div>
+      <div class="msg">${esc(a.msg || MSG)}</div>${a.wifi ? `<div class="wf">${I('wifi', 13)}<span>${esc(a.wifi)}</span></div>` : ''}<div class="foot2"><time>${clock(a.createdAt)}</time>${btns}</div></div>`;
   }
 
   function alerts() {
     const all = S.get().alerts, p = S.q.pending().length;
     return `<div class="sec"><h2>Alerts (${all.length})</h2>${p ? `<span class="pill">${p} pending</span>` : ''}</div>
-      ${all.length ? all.map(a => alertCard(a, 'admin')).join('') : `<div class="empty glass">No alerts yet. They appear when the savings report finds rooms using more electricity than occupancy explains.</div>`}`;
+      ${all.length ? all.map(alertCard).join('') : `<div class="empty glass">No alerts yet. They appear when the savings report finds rooms using more electricity than occupancy explains.</div>`}`;
   }
 
   function reports() {
@@ -112,28 +122,5 @@ window.V = (function () {
       <button class="det" data-act="open-wifi">${I('thermometer', 22)}<span><b>Wi-Fi occupancy</b><small>Floor-by-floor occupancy from the Wi-Fi data</small></span><span class="radio"></span></button>`;
   }
 
-  /* ---------- guard ---------- */
-  function guard() {
-    const list = S.q.active(), pend = S.q.pending().length;
-    return `<div class="stats3">
-        <div class="stat glass amber"><div class="k">${I('clipboard-list', 15)}<span>Pending<br>Tasks</span></div><div class="v">${pend}</div></div>
-        <div class="stat glass red"><div class="k">${I('thermometer', 15)}<span>HVAC Alerts</span></div><div class="v">${list.length}</div></div>
-        <div class="stat glass green"><div class="k">${I('circle-check', 15)}<span>Completed<br>Today</span></div><div class="v">${S.q.completedToday()}</div></div></div>
-      <div class="h3g">${I('zap', 16)}HVAC Alerts${pend ? ` <span class="n">(${pend})</span>` : ''}</div>
-      ${list.length ? list.map(a => alertCard(a, 'guard')).join('') : `<div class="empty glass">${I('circle-check', 18)}No HVAC alerts. All rooms clear.</div>`}
-      <div class="h3g" style="margin-top:24px">Quick Actions</div>
-      <div class="qa"><button data-act="qa" data-q="inspect">${I('eye', 18)}Inspect Floor</button><button data-act="qa" data-q="report">${I('camera', 18)}Report Issue</button><button data-act="qa" data-q="routes">${I('route', 18)}View Routes</button><button data-act="qa" data-q="map">${I('map', 18)}Floor Map</button></div>`;
-  }
-
-  /* ---------- student ---------- */
-  function student() {
-    const x = S.get().savings;
-    return `<div class="stats3">
-        <div class="stat glass green"><div class="k">${I('indian-rupee', 15)}<span>Could Be<br>Saved</span></div><div class="v" style="font-size:min(22px,4.7vw)">${x ? '₹' + num(x.rupees) : '–'}</div></div>
-        <div class="stat glass red"><div class="k">${I('zap', 15)}<span>Units<br>Wasted</span></div><div class="v">${x ? num(x.waste) : '–'}</div></div>
-        <div class="stat glass amber"><div class="k">${I('door-open', 15)}<span>Groups<br>Flagged</span></div><div class="v">${x ? x.flaggedBlocks : '–'}</div></div></div>
-      <h2 class="h2 sm">Hostels</h2>${hostels()}`;
-  }
-
-  return { login, header, tabs, overview, alerts, reports, guard, student, alertCard, esc, num, clock, MSG, ROLES, hostels };
+  return { login, header, tabs, overview, alerts, reports, alertCard, esc, num, clock, MSG, ROLES, hostels };
 })();

@@ -1,9 +1,9 @@
 /* Twinergy service worker: keeps the app working offline. Bump VERSION when files change. */
-const VERSION = 'twinergy-v9';
+const VERSION = 'twinergy-v10';
 const CORE = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
-  'js/icons.js', 'js/config.js', 'js/engine.js', 'js/model.js', 'js/store.js', 'js/compute.js', 'js/worker.js', 'js/live.js',
-  'js/views.js', 'js/sim.js', 'js/wifi.js', 'js/energy.js', 'js/app.js', 'vendor/xlsx.mini.min.js',
+  'js/icons.js', 'js/config.js', 'js/engine.js', 'js/model.js', 'js/store.js', 'js/compute.js', 'js/worker.js', 'js/api.js',
+  'js/views.js', 'js/student.js', 'js/floors.js', 'js/boot.js', 'js/wifi.js', 'js/energy.js', 'js/app.js', 'vendor/xlsx.mini.min.js',
   'fonts/roboto-latin-400-normal.woff2', 'fonts/roboto-latin-500-normal.woff2', 'fonts/roboto-latin-700-normal.woff2',
   'assets/bg.jpg', 'assets/logo.png', 'assets/icons/icon-192.png', 'assets/icons/icon-512.png', 'assets/icons/apple-touch-icon.png',
   'sample-data/sample_rssi.xlsx', 'models/model.json',
@@ -14,7 +14,7 @@ self.addEventListener('activate', e => {
 });
 self.addEventListener('fetch', e => {
   const req = e.request, url = new URL(req.url);
-  if (req.method !== 'GET' || url.origin !== location.origin) return;       // live feeds and other origins go straight to the network
+  if (req.method !== 'GET' || url.origin !== location.origin || url.pathname.includes('/api/')) return;      // the API (sign-in state, floor map) is never cached       // live feeds and other origins go straight to the network
   const fresh = true;                                                      // every same-origin file is network first, so a new deploy shows up on the next load
   e.respondWith((async () => {
     const cache = await caches.open(VERSION);

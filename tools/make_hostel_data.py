@@ -8,9 +8,8 @@ as 15-second polls (2-9 devices when someone is in, weak or no devices when the 
 same notebook pipeline as the real data (python/beos_pipeline.py): smoothing, 5-minute windows, the 13 features.
 That is why the file holds window features and not raw polls: 464 rooms of raw polls would be about 3.4 million rows.
 
-Who is in or out follows the real file: about 88% of windows occupied, about 7 in 10 room-days fully occupied, and the other
-room-days with one empty spell of 20 minutes to a couple of hours. Some rooms leave more often than others (755 never,
-756 half the days). With --raw, the 66 sampled rooms are also written as raw polls (hostelA_wifi_raw_sample.csv).
+Every room is empty for part of every day (classes, meals, friends), 1 to 3 of the 4 windows, and some rooms go out more often
+than others (rates taken from the real rooms). The real file only shows 4 rooms for 5 days, so this is an assumption about hostel life. With --raw, the 66 sampled rooms are also written as raw polls (hostelA_wifi_raw_sample.csv).
 """
 import csv, datetime as dt, math, os, random, sys
 import numpy as np, pandas as pd
@@ -55,7 +54,7 @@ def devname(kind):
 REAL_AP = {755: 'AP-414-755', 756: 'AP-424-756', 757: 'AP-417-757', 758: 'AP-430-758'}
 REAL_Q = {755: .07, 756: .50, 757: .36, 758: .21}            # share of days each real room had an empty spell (from the file, 6 days each)
 EMPTY_SHARE = [.13, .40, .675, .65, .87, .35]                  # share of an affected day's recorded windows that were empty in the file
-PART_EMPTY = [.06, .24, .13, .25]                              # empty rate by day part (5-11, 11-17, 17-23, 23-5) in the file
+PART_EMPTY = [.30, .35, .25, .10]                              # when people are out: morning classes, lunch hours, evening, late night (5-11, 11-17, 17-23, 23-5)
 
 class Room:
     def __init__(self, num):
@@ -88,11 +87,11 @@ def poll_rows(room, start, occupied, cols):
 
 SLOTS = [(8, 30), (13, 30), (18, 30), (23, 30)]
 def empty_slots(room):
-    """Which of the day's 4 windows are empty for a student who is around. One contiguous spell, like the file."""
-    if rng.random() >= room.q: return set()
-    s = min(.95, max(.05, rng.choice(EMPTY_SHARE) + rng.gauss(0, .08)))
-    n = max(1, min(3, int(4 * s + rng.random())))
-    starts = list(range(0, 5 - n)); w = [PART_EMPTY[i] for i in starts]
+    """Which of the day's 4 windows a student who is around is out of the room (class, meals, friends). Never zero:
+    in a hostel everyone leaves the room at some point in the day. One contiguous stretch, 1 to 3 windows."""
+    n = 1 + (rng.random() < room.q + .15) + (rng.random() < room.q * .4)
+    n = min(3, int(n))
+    starts = list(range(0, 5 - n)); w = [sum(PART_EMPTY[i:i + n]) for i in starts]
     a = rng.choices(starts, weights=w)[0]
     return set(range(a, a + n))
 
