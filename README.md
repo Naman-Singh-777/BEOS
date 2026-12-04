@@ -97,7 +97,7 @@ Hostel A has 8 floors of 58 rooms. Rooms are wired in groups of 8, so electricit
 3. The bill is for the whole hostel: units billed ÷ 464 rooms is one room's share that day.
 4. The baseline is the highest share over the bill's days (per month for a monthly bill), capped at the rated maximum of a fully loaded room (2-ton AC, 20 L geyser, fan, exhaust fan, lights, chargers, 24 h). It is the most a room occupied all day can use.
 5. People present for a fraction of the day explain about baseline × that fraction. The share above it, times the rooms in the group, is the estimated waste. The AC state is not assumed; the estimate says only that the bill was higher than occupancy explains.
-6. A group is flagged when on at least 1 day in 10 the bill stayed 15% of the baseline above what occupancy explains. Flagged groups raise the Alerts.
+6. A group is flagged when on at least 1 day in 4 the bill stayed 20% of the baseline above what occupancy explains. Flagged groups raise the Alerts.
 7. Waste × price per unit gives the rupees. The price comes from the bill's amount column when it has one (else ₹8.1) and can be overridden.
 
 The bill reader finds the table and its header row in a CSV or Excel file, keeps any text above the table as bill details, and picks the date and units columns. A "from / to" pair is read as a billing period spread evenly over its days, and a meter-reading column is differenced into daily units. The columns and type can be changed on the page.

@@ -2,7 +2,7 @@ Consumer,Thapar Institute of Engineering & Technology - Hostel A (Agira Hall)
 Utility,"Punjab State Power Corporation Ltd (PSPCL), Patiala"
 Supply category,"Non-residential supply, institutional hostel block"
 Meter,"HA-MTR-01 (smart meter, daily reading)"
-Billing period,01-May-2026 to 30-Jun-2026
+Billing period,01-May-2026 to 31-May-2026
 Rooms served,464 (8 floors x 58 rooms)
 Energy charge (Rs/kWh),7.35
 Electricity duty,10% of energy charge (assumed)
@@ -39,33 +39,3 @@ Date,Day,Units_Consumed_kWh,Energy_Charge_INR,Electricity_Duty_INR,Total_Amount_
 29-May-2026,Fri,2580,18963.0,1896.3,20859.3
 30-May-2026,Sat,2180,16023.0,1602.3,17625.3
 31-May-2026,Sun,1310,9628.5,962.85,10591.35
-1-Jun-2026,Mon,1220,8967.0,896.7,9863.7
-2-Jun-2026,Tue,1400,10290.0,1029.0,11319.0
-3-Jun-2026,Wed,1570,11539.5,1153.95,12693.45
-4-Jun-2026,Thu,1460,10731.0,1073.1,11804.1
-5-Jun-2026,Fri,1430,10510.5,1051.05,11561.55
-6-Jun-2026,Sat,890,6541.5,654.15,7195.65
-7-Jun-2026,Sun,300,2205.0,220.5,2425.5
-8-Jun-2026,Mon,220,1617.0,161.7,1778.7
-9-Jun-2026,Tue,370,2719.5,271.95,2991.45
-10-Jun-2026,Wed,380,2793.0,279.3,3072.3
-11-Jun-2026,Thu,430,3160.5,316.05,3476.55
-12-Jun-2026,Fri,350,2572.5,257.25,2829.75
-13-Jun-2026,Sat,380,2793.0,279.3,3072.3
-14-Jun-2026,Sun,520,3822.0,382.2,4204.2
-15-Jun-2026,Mon,520,3822.0,382.2,4204.2
-16-Jun-2026,Tue,540,3969.0,396.9,4365.9
-17-Jun-2026,Wed,510,3748.5,374.85,4123.35
-18-Jun-2026,Thu,370,2719.5,271.95,2991.45
-19-Jun-2026,Fri,440,3234.0,323.4,3557.4
-20-Jun-2026,Sat,120,882.0,88.2,970.2
-21-Jun-2026,Sun,110,808.5,80.85,889.35
-22-Jun-2026,Mon,110,808.5,80.85,889.35
-23-Jun-2026,Tue,100,735.0,73.5,808.5
-24-Jun-2026,Wed,100,735.0,73.5,808.5
-25-Jun-2026,Thu,120,882.0,88.2,970.2
-26-Jun-2026,Fri,110,808.5,80.85,889.35
-27-Jun-2026,Sat,100,735.0,73.5,808.5
-28-Jun-2026,Sun,90,661.5,66.15,727.65
-29-Jun-2026,Mon,120,882.0,88.2,970.2
-30-Jun-2026,Tue,100,735.0,73.5,808.5

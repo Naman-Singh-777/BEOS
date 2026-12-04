@@ -203,7 +203,7 @@ window.Energy = (function () {
     const billU = sum(dayRows, 'units'), waste = sum(dayRows, 'waste');
     const top = dayRows.reduce((a, d) => (d.share > a.share ? d : a), dayRows[0]), worst = dayRows.reduce((a, d) => (d.waste > a.waste ? d : a), dayRows[0]);
     entries.forEach(e => { const ds = Object.keys(e.w); e.days = ds.length; e.waste = sum(ds.map(d => ({ v: e.w[d] })), 'v'); e.rupees = e.waste * rate; e.meanOcc = ds.length ? sum(ds.map(d => ({ v: e.o[d] })), 'v') / ds.length : 0; e.emptyH = 24 * (1 - e.meanOcc);
-      e.flagDays = ds.filter(d => e.e[d] >= 0.15).length; e.flag = ds.length > 0 && e.flagDays / ds.length >= 0.10; });
+      e.flagDays = ds.filter(d => e.e[d] >= 0.2).length; e.flag = ds.length > 0 && e.flagDays / ds.length >= 0.25; });
     const floors = []; for (let f = 1; f <= nFl; f++) { const es = entries.filter(e => e.floor === f); if (!es.length) { floors.push({ floor: f, none: true, waste: 0, rupees: 0, occ: 0 }); continue; }
       const w = sum(es, 'waste'), r = sum(es, 'nRooms'); floors.push({ floor: f, waste: w, rupees: w * rate, occ: es.reduce((s, e) => s + e.meanOcc * e.nRooms, 0) / r, used: billU * r / N, flagged: es.filter(e => e.flag).reduce((s, e) => s + e.nBlocks, 0) }); }
     const roomRows = rooms.map(r => { const i = roomInfo(r), p = {}; days.forEach(d => { const c = pc.get(d).get(r); if (c && c.reduce((s, x) => s + x[1], 0) >= minWin) p[d] = c.map(x => (x[1] ? Math.round(100 * x[0] / x[1]) : -1)); }); return { room: r, floor: i.floor, block: blkOf(i.idx), p }; });
@@ -326,7 +326,7 @@ window.Energy = (function () {
       <div class="kpis">${kpi('g', 'indian-rupee', '₹' + nf(t.rupeesPer), `Could be saved per ${u}`, `₹${nf(t.rupees)} over ${t.nDays} days · ${nf(t.pct, 1)}% of the bill`)}
         ${kpi('r', 'zap', nf(t.wastePer), `Units wasted per ${u}`, `${nf(t.waste)} units in total`)}
         ${kpi('t', 'activity', nf(t.usedPer), `Units used per ${u}`, `${nf(t.billU)} units billed · peak ${nf(t.peakUnits)} in a day`)}
-        ${kpi('a', 'building-2', `${t.flaggedBlocks} of ${r.totalBlocks}`, 'Room groups flagged', `groups of ${r.blockSize} rooms whose bill stayed high while mostly empty, on 1 day in 10 or more`)}
+        ${kpi('a', 'building-2', `${t.flaggedBlocks} of ${r.totalBlocks}`, 'Room groups flagged', `groups of ${r.blockSize} rooms whose bill stayed high while mostly empty, on 1 day in 4 or more`)}
         ${kpi('t', 'users', nf(t.occPct) + '%', 'Rooms occupied', `on average · empty about ${nf(t.emptyH, 1)} h a day`)}
         ${kpi('t', 'leaf', nf(t.co2), 'kg CO₂ avoidable', `at ${C.CO2_KG} kg per unit`)}</div>
       <p class="note" style="margin-top:0">Only ${r.sampled} of the ${r.N} rooms have Wi-Fi data, so each group of ${r.blockSize} rooms is judged from the sampled rooms on its floor. These are estimates, not meter readings.</p>
@@ -479,7 +479,7 @@ window.Energy = (function () {
     $('#en-m').oninput = e => setS('minMin', Math.min(1440, Math.max(5, +e.target.value || 15)));
     root.querySelectorAll('[data-pk]').forEach(el => { el.onchange = () => repick(el.dataset.pk, el.value); });
     const pt = $('#en-paste'); if (pt) { pt.oninput = () => { st.paste = pt.value; }; $('#en-pu').onclick = () => useText(pt.value); }
-    const sm = $('#en-sm'); if (sm) sm.onclick = async () => { try { const t = await (await fetch('sample-data/hostelA_electricity_bill_May-Jun2026.csv')).text(); const sheets = (await window.Compute.call('aoa', { buffer: new TextEncoder().encode(t).buffer, name: 'sample.csv' })).sheets; setBill(tableFromSheets(sheets), 'hostelA_electricity_bill_May-Jun2026.csv'); } catch (e) { st.err = 'Could not load the sample bill: ' + e.message; } draw(); };
+    const sm = $('#en-sm'); if (sm) sm.onclick = async () => { try { const t = await (await fetch('sample-data/hostelA_electricity_bill_May2026.csv')).text(); const sheets = (await window.Compute.call('aoa', { buffer: new TextEncoder().encode(t).buffer, name: 'sample.csv' })).sheets; setBill(tableFromSheets(sheets), 'hostelA_electricity_bill_May2026.csv'); } catch (e) { st.err = 'Could not load the sample bill: ' + e.message; } draw(); };
     bindOut();
   }
   function mount(el) { scroller = el; el.innerHTML = '<div class="enw"></div>'; root = el.firstChild; draw(); ensureDemo(); }

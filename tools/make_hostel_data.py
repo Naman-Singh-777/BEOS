@@ -2,10 +2,10 @@
 
     python tools/make_hostel_data.py CombinedOmandaFile.xlsx outdir
 
-Wi-Fi file: the real rooms 755-758 (floor 7) keep their recorded polls for 30 Apr - 5 May. Every other day, and every
-other sampled room (rooms 55-58 on each of the 8 floors), is generated from the statistics of those real rooms:
+Wi-Fi file: the real rooms 755-758 (floor 7) keep their recorded polls for 1 - 5 May. Every other day, and every
+other sampled room (one in each of the 8 wired groups on every floor; floor 7 adds the real rooms 755-758), is generated from the statistics of those real rooms:
 15-second polls, 2-6 devices per poll when someone is in, weak or no devices when the room is empty. Four 5-minute
-recording windows are written per room per day. The site scales the 32 sampled rooms up to the 58 x 8 = 464 rooms.
+recording windows are written per room per day, for May 2026 only. The site scales the 66 sampled rooms up to the 58 x 8 = 464 rooms.
 """
 import csv, datetime as dt, math, os, random, sys
 import numpy as np, pandas as pd
@@ -19,7 +19,7 @@ def bill():
     out = []
     for item in BILL.split('|'):
         d, u = item.split(); out.append((dt.datetime.strptime(d, '%d-%b-%Y').date(), int(u)))
-    return out
+    return [x for x in out if x[0] <= dt.date(2026, 5, 31)]          # May only
 
 def write_bill(path, B):
     with open(path, 'w', newline='') as f:
@@ -28,7 +28,7 @@ def write_bill(path, B):
         w.writerow(['Utility', 'Punjab State Power Corporation Ltd (PSPCL), Patiala'])
         w.writerow(['Supply category', 'Non-residential supply, institutional hostel block'])
         w.writerow(['Meter', 'HA-MTR-01 (smart meter, daily reading)'])
-        w.writerow(['Billing period', '01-May-2026 to 30-Jun-2026'])
+        w.writerow(['Billing period', '01-May-2026 to 31-May-2026'])
         w.writerow(['Rooms served', '464 (8 floors x 58 rooms)'])
         w.writerow(['Energy charge (Rs/kWh)', ENERGY_RATE]); w.writerow(['Electricity duty', '10% of energy charge (assumed)']); w.writerow([])
         w.writerow(['Date', 'Day', 'Units_Consumed_kWh', 'Energy_Charge_INR', 'Electricity_Duty_INR', 'Total_Amount_INR'])
@@ -83,12 +83,13 @@ def present(room, d, p):
 SLOTS = [(8, 30, .90), (13, 30, .74), (18, 30, .82), (23, 30, .97)]    # chance a present student is in the room at that time
 
 def main(xlsx, outdir):
-    os.makedirs(outdir, exist_ok=True); B = bill(); write_bill(os.path.join(outdir, 'hostelA_electricity_bill_May-Jun2026.csv'), B)
+    os.makedirs(outdir, exist_ok=True); B = bill(); write_bill(os.path.join(outdir, 'hostelA_electricity_bill_May2026.csv'), B)
     real = pd.read_excel(xlsx).drop(columns=['GT_Room_Status']); real['HVAC_Status'] = ''
+    real = real[pd.to_datetime(real['Timestamp']).dt.date >= dt.date(2026, 5, 1)]          # May only
     real_rooms = {755, 756, 757, 758}; real_end = dt.date(2026, 5, 5)
     rooms = []
     for fl in range(1, 9):
-        for n in (55, 56, 57, 58): rooms.append(Room(fl * 100 + n))
+        for n in ((4, 12, 20, 28, 36, 44, 55, 56, 57, 58) if fl == 7 else (4, 12, 20, 28, 36, 44, 55, 57)): rooms.append(Room(fl * 100 + n))   # one room in each wired group of 8; floor 7 adds the real rooms 755-758
     for r in rooms: r.ghost = 0
     rows = real.values.tolist(); truth = []                              # truth: (room, day, slot) -> occupied
     for d, U in B:
