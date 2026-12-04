@@ -8,7 +8,7 @@
 window.Wifi = (function () {
   const S = window.Store, C = window.CFG, I = window.icon, V = window.V, E = window.BEOSEngine;
   let root = null, body = null, view = 'monitor', selRoom = null, offStore = null, offLive = null, raf = 0, lastHtml = '';
-  const scen = { room: 'H-201', id: 'class_ends_hvac_on', out: null, busy: false };
+  const scen = { room: '756', id: 'class_ends_hvac_on', out: null, busy: false };
 
   const fix = (x, d) => (isFinite(x) ? x.toFixed(d == null ? 0 : d) : '–');
   const toast = m => window.App && window.App.toast(m);

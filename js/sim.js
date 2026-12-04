@@ -3,7 +3,7 @@ window.Sim = (function () {
   const S = window.Store, C = window.CFG, I = window.icon, V = window.V;
   const E = window.BEOSEngine;
   let root = null, part = 'data', rows = null, fileName = '', last = null, busy = false, offLive = null, offStore = null;
-  const mem = { room: 'H-201', rssi: '-52, -55, -51, -58, -54, -53, -56, -52, -55, -57', hvac: true, quick: null };
+  const mem = { room: '756', rssi: '-52, -55, -51, -58, -54, -53, -56, -52, -55, -57', hvac: true, quick: null };
 
   const pct = x => (x * 100).toFixed(1) + '%';
   const fix = (x, d) => (isFinite(x) ? x.toFixed(d == null ? 1 : d) : '–');
@@ -55,10 +55,10 @@ window.Sim = (function () {
       <div class="btnrow"><button class="btn" id="b-live">${I('play', 15)}Connect</button><button class="btn danger sm hide" id="b-livex">${I('x', 15)}Disconnect</button></div>
       <div class="status" id="lv-status"></div><div id="lv-rooms"></div>
       <details class="dt"><summary>Payload format</summary><pre class="code">[
-  { "Timestamp": "2026-03-02 09:00:30", "Room": "H-201",
+  { "Timestamp": "2026-03-02 09:00:30", "Room": "756",
     "Hashed_MAC": "a1b2c3", "RSSI_dBm": -53,
-    "Connected_AP": "AP-H-201", "HVAC_Status": "ON" },
-  { "Timestamp": "2026-03-02 09:00:30", "Room": "H-202",
+    "Connected_AP": "AP-756", "HVAC_Status": "ON" },
+  { "Timestamp": "2026-03-02 09:00:30", "Room": "757",
     "Hashed_MAC": "", "RSSI_dBm": "" }   // no device on this poll
 ]</pre><p class="note">HTTP: GET returns that array (or {"rows": [...]}), with <code>?since=&lt;epoch&gt;</code> appended after the first call. WebSocket: each message is one row or an array. A https page needs https/wss; the server must allow CORS.</p></details></div>`;
   }
@@ -144,7 +144,7 @@ window.Sim = (function () {
   /* ---------- quick check ---------- */
   async function quick() {
     const out = root.querySelector('#quick-out');
-    mem.room = root.querySelector('#q-room').value.trim() || 'H-201'; mem.rssi = root.querySelector('#q-rssi').value;
+    mem.room = root.querySelector('#q-room').value.trim() || '756'; mem.rssi = root.querySelector('#q-rssi').value;
     const vals = mem.rssi.replace(/[−–—]/g, '-').split(/[,;\n]+/).map(t => t.trim());
     while (vals.length && vals[vals.length - 1] === '') vals.pop();
     if (!vals.length) { out.innerHTML = '<div class="err">Enter at least one RSSI value.</div>'; return; }

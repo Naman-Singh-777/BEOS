@@ -60,7 +60,7 @@ window.App = (function () {
     if (act || (!r.occupied && r.hvac)) return `<div class="rm waste" title="HVAC running, room empty">${id}</div>`;
     return `<div class="rm ${r.occupied ? '' : 'empty'}">${id}</div>`;
   }
-  function floorGrid(fi) { return `<div class="fmap">${Array.from({ length: 12 }, (_, n) => roomTile(`H-${fi + 1}${String(n + 1).padStart(2, '0')}`)).join('')}</div>`; }
+  function floorGrid(fi) { return `<div class="fmap">${Array.from({ length: C.HOSTEL_A.perFloor }, (_, n) => roomTile(String((fi + 1) * 100 + n + 1))).join('')}</div>`; }
   const legend = '<div class="legend"><span><i style="background:var(--teal-soft);border:1px solid var(--teal)"></i>Occupied</span><span><i style="background:rgba(100,116,139,.3)"></i>Empty</span><span><i style="background:var(--red-soft);border:1px solid var(--red)"></i>HVAC waste</span><span><i style="border:1.5px dashed var(--faint)"></i>No feed</span></div>';
 
   function sheetFor(q) {
@@ -68,16 +68,16 @@ window.App = (function () {
       const rooms = Object.values(S.get().rooms);
       const occ = rooms.filter(r => r.occupied).length, waste = rooms.filter(r => !r.occupied && r.hvac).length;
       openSheet(`<h2>${I('eye', 21)}Inspect Floor</h2><p class="lead">Live hostel room status from the Wi-Fi occupancy engine. ${rooms.length} room${rooms.length === 1 ? '' : 's'} reporting: ${occ} occupied, ${waste} with HVAC running empty.</p>${legend}
-        <div class="seg" id="fl-seg">${C.FLOORS.slice(0, 3).map((f, i) => `<button data-f="${i}" class="${i === 0 ? 'on' : ''}">${f}</button>`).join('')}</div><div id="fl-grid" style="margin-top:14px">${floorGrid(0)}</div>`);
+        <div class="seg" id="fl-seg">${C.FLOORS.map((f, i) => `<button data-f="${i}" class="${i === 0 ? 'on' : ''}">${f}</button>`).join('')}</div><div id="fl-grid" style="margin-top:14px">${floorGrid(0)}</div>`);
       $('fl-seg').onclick = e => { const b = e.target.closest('button'); if (!b) return; $('fl-seg').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); $('fl-grid').innerHTML = floorGrid(+b.dataset.f); };
     } else if (q === 'map') {
-      openSheet(`<h2>${I('map', 21)}Floor Map</h2><p class="lead">${V.esc(window.hostelName())}, all floors.</p>${legend}${C.FLOORS.slice(0, 3).map((f, i) => `<div class="lbl" style="font-size:15px;margin:10px 0 6px">${f}</div>${floorGrid(i)}`).join('')}`);
+      openSheet(`<h2>${I('map', 21)}Floor Map</h2><p class="lead">${V.esc(window.hostelName())}, all floors.</p>${legend}${C.FLOORS.map((f, i) => `<div class="lbl" style="font-size:15px;margin:10px 0 6px">${f}</div>${floorGrid(i)}`).join('')}`);
     } else if (q === 'routes') {
       const act = S.q.active().slice().sort((a, b) => C.FLOORS.indexOf(a.floor) - C.FLOORS.indexOf(b.floor) || (a.room < b.room ? -1 : 1));
       openSheet(`<h2>${I('route', 21)}Inspection Route</h2><p class="lead">${act.length ? 'Stops ordered from the ground floor up, so you only climb once.' : 'No stops. All rooms clear.'}</p>${act.map((a, i) => `<div class="stepn"><span class="no">${i + 1}</span><div><b style="color:var(--ink)">${V.esc(a.room)}</b><div style="color:var(--muted);font-size:13px">${a.floor} · ${a.status}</div></div></div>`).join('')}`);
     } else if (q === 'report') {
       openSheet(`<h2>${I('camera', 21)}Report Issue</h2><p class="lead">Flag a room where HVAC is running with nobody inside. It reaches the director's Alerts tab.</p>
-        <label class="fl" for="ri-room">Room</label><input class="field" id="ri-room" placeholder="H-203" autocapitalize="characters" autocomplete="off">
+        <label class="fl" for="ri-room">Room</label><input class="field" id="ri-room" placeholder="658" autocapitalize="characters" autocomplete="off">
         <label class="fl" for="ri-note">Note (optional)</label><textarea class="field" id="ri-note" placeholder="AC running, lights off, door locked"></textarea>
         <div class="btnrow"><button class="btn block" id="ri-go">${I('send', 16)}Submit report</button></div>`);
       $('ri-go').onclick = () => {

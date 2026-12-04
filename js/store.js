@@ -4,7 +4,7 @@ window.Store = (function () {
   const defaults = () => ({
     theme: 'light', session: null, tab: 'overview',
     alerts: [], rooms: {}, savings: null, hvacOff: {}, cooldown: {}, liveWasteKwh: 0,
-    settings: { windowMin: 5, smooth: true, assumeHvac: true, minStreak: 2, mode: 'demo', url: '', pollSec: 10, hostel: '', tariff: 8.5, roomsTotal: 0, minHours: 6 },
+    settings: { windowMin: 5, smooth: true, assumeHvac: true, minStreak: 2, mode: 'demo', url: '', pollSec: 10, rate: 0, hostelRooms: 464, minMin: 15 },
     demoStartedAt: 0,
   });
   let st = defaults(), model = null;

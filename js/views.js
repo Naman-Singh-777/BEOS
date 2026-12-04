@@ -32,7 +32,7 @@ window.V = (function () {
     const u = C.USERS[role], pend = S.q.pending().length;
     const bell = role === 'admin' ? `<button class="iconbtn ${pend ? '' : 'dim'}" data-act="bell" aria-label="Alerts">${I('bell', 22)}${pend ? `<span class="badge">${pend}</span>` : ''}</button>` : '';
     const sub = role === 'admin'
-      ? `${I('users', 17)}<span>${Object.keys(C.GUARDS).length} users</span><span class="dot">•</span>${I('house', 17)}<span>${C.HOSTELS.length} hostels</span>`
+      ? `${I('users', 17)}<span>${Object.keys(C.GUARDS).length} users</span><span class="dot">•</span>${I('house', 17)}<span>Hostel A</span>`
       : role === 'guard' ? `${I('shield-check', 15)}<span>Assigned: ${esc(window.hostelName())}</span>` : `${I('graduation-cap', 16)}<span>Student • Thapar Institute</span>`;
     return `<header class="hdr"><div class="who"><img class="logo" src="assets/logo.png" alt=""><div style="min-width:0"><div class="coe">CoE | DSAI</div><h1>${esc(u.name)}</h1></div></div>
       <div class="acts">${bell}<button class="iconbtn" data-act="theme" aria-label="Toggle theme">${I(dark ? 'sun' : 'moon', 22)}</button><button class="iconbtn dim" data-act="logout" aria-label="Log out">${I('log-out', 21)}</button></div>
@@ -50,15 +50,15 @@ window.V = (function () {
   }
   const rs = () => Object.values(S.get().rooms);
   function hostels() {
-    const sel = S.get().settings.hostel, rooms = rs(), occ = rooms.filter(r => r.occupied).length;
-    return `<div class="hostels">${C.HOSTELS.map(h => { const on = h.name === sel;
+    const rooms = rs(), occ = rooms.filter(r => r.occupied).length;
+    return `<div class="hostels">${C.HOSTELS.map(h => { const on = !!h.active;
       return `<div class="hst glass ${on ? 'on' : ''}"><span class="tag ${h.wing === 'Girls' ? 'amb' : 'occ'}">${h.wing}</span><div class="nm"><b>${esc(h.name)}</b><small>${h.alias ? esc(h.alias) : 'Hostel'}</small></div>
-        <div class="st">${on ? (rooms.length ? `${occ} / ${rooms.length}<small>rooms occupied</small>` : 'Selected<small>no live data</small>') : '–<small>no Wi-Fi data yet</small>'}</div></div>`; }).join('')}</div>`;
+        <div class="st">${on ? (rooms.length ? `${occ} / ${rooms.length}<small>rooms occupied</small>` : 'Hostel A<small>upload Wi-Fi data</small>') : '–<small>no Wi-Fi data</small>'}</div></div>`; }).join('')}</div>`;
   }
   function savingsCard() {
     const x = S.get().savings;
     if (!x) return `<button class="svc glass" data-act="open-savings"><div class="wh"><span>${I('indian-rupee', 18)}Electricity savings</span><span class="tag emp">no data</span></div>
-      <div class="wl" style="margin-top:10px"><span>Upload a hostel's Wi-Fi data and electricity bill to see the units and rupees wasted</span>${I('chevron-right', 16)}</div></button>`;
+      <div class="wl" style="margin-top:10px"><span>Upload Hostel A's Wi-Fi data and electricity bill to see the units and rupees wasted</span>${I('chevron-right', 16)}</div></button>`;
     return `<button class="svc glass" data-act="open-savings"><div class="wh"><span>${I('indian-rupee', 18)}Electricity savings</span><span class="tag occ">${esc(x.hostel || 'hostel')}</span></div>
       <div class="wn"><div><b class="g">₹${num(x.rupees)}</b><small>Could be saved</small></div><div><b class="r">${num(x.waste)}</b><small>Units wasted</small></div><div><b>${x.flaggedRooms}</b><small>Rooms flagged</small></div></div>
       <div class="wl"><span>${x.from} to ${x.to} · ${(x.pct || 0).toFixed(1)}% of units billed</span>${I('chevron-right', 16)}</div></button>`;
