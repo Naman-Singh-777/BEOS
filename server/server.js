@@ -103,6 +103,7 @@ function createApp(opts = {}) {
   let db = { users: {}, sessions: {}, published: null, issues: [], floormap: null, mailLog: {} };
   try { db = Object.assign(db, JSON.parse(fs.readFileSync(dbFile, 'utf8'))); } catch (e) { /* first run */ }
   function save() { const tmp = dbFile + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(db)); fs.renameSync(tmp, dbFile); }
+  const ISSUE_TO = ['nsingh1_be23@thapar.edu', 'wifi.administrator@gmail.com'];
   const isAdmin = email => cfg.admins.includes(norm(email));
   let roster = { map: new Map(), skipped: [] };
   try { roster = loadRoster(opts.roster || fs.readFileSync(cfg.rosterFile, 'utf8'), cfg.admins); } catch (e) { console.error('Roster not loaded (' + e.message + '): only administrators can sign in.'); }
@@ -152,22 +153,47 @@ function createApp(opts = {}) {
   }
 
   /* ---------- sessions ---------- */
-  function newSession(req, res, email) {
-    const old = cookieOf(req, 'tw_sid'); if (old) delete db.sessions[sha(old)];               // never reuse an id across a login
-    const id = crypto.randomBytes(32).toString('base64url'), now = Date.now();
+  /* The cookie carries a signed copy of the login (who, when, role), so a restart that wipes the data folder does not sign anyone out. */
+  const SECRET = Buffer.from((opts.env || env).SESSION_SECRET || crypto.randomBytes(32).toString('hex'));
+  const sign = body => crypto.createHmac('sha256', SECRET).update(body).digest('base64url');
+  const makeToken = (id, email, created, role) => { const body = [id, created, role || '-', Buffer.from(email).toString('base64url')].join('.'); return body + '.' + sign(body); };
+  function readToken(raw) {
+    const a = String(raw || '').split('.'); if (a.length !== 5) return null;
+    const body = a.slice(0, 4).join('.'), want = Buffer.from(sign(body)), got = Buffer.from(a[4]);
+    if (want.length !== got.length || !crypto.timingSafeEqual(want, got)) return null;
+    const created = +a[1]; if (!Number.isFinite(created)) return null;
+    return { id: a[0], created, role: a[2] === '-' ? null : a[2], email: Buffer.from(a[3], 'base64url').toString() };
+  }
+  function setSessionCookie(req, res, token) {
+    const parts = [`tw_sid=${token}`, 'Path=/', 'HttpOnly', 'SameSite=Strict', `Max-Age=${Math.floor(cfg.absMs / 1000)}`]; if (isHttps(req)) parts.push('Secure');
+    res.setHeader('Set-Cookie', parts.join('; '));
+  }
+  function newSession(req, res, email, role) {
+    const old = readToken(cookieOf(req, 'tw_sid')); if (old) delete db.sessions[sha(old.id)];  // never reuse an id across a login
+    const id = crypto.randomBytes(24).toString('base64url'), now = Date.now();
     db.sessions[sha(id)] = { email, created: now, last: now };
-    const parts = [`tw_sid=${id}`, 'Path=/', 'HttpOnly', 'SameSite=Strict', `Max-Age=${Math.floor(cfg.absMs / 1000)}`]; if (isHttps(req)) parts.push('Secure');
-    res.setHeader('Set-Cookie', parts.join('; ')); save();
+    setSessionCookie(req, res, makeToken(id, email, now, role)); save();
   }
   function clearCookie(req, res) { res.setHeader('Set-Cookie', `tw_sid=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${isHttps(req) ? '; Secure' : ''}`); }
   function session(req) {
-    const id = cookieOf(req, 'tw_sid'); if (!id || id.length > 100) return null;
-    const k = sha(id), s = db.sessions[k], now = Date.now();
-    if (!s) return null;
-    if (now - s.created > cfg.absMs || now - s.last > cfg.idleMs) { delete db.sessions[k]; save(); return null; }
+    const t = readToken(cookieOf(req, 'tw_sid')); if (!t) return null;
+    const k = sha(t.id), now = Date.now(); let s = db.sessions[k];
+    if (db.revoked && db.revoked[k]) return null;
+    if (now - t.created > cfg.absMs) { delete db.sessions[k]; return null; }
+    if (!s) {                                                                                   // the server restarted: rebuild this login from the signed cookie
+      if (!eligible(t.email)) return null;
+      s = db.sessions[k] = { email: t.email, created: t.created, last: now };
+    }
+    if (now - s.last > cfg.idleMs) { delete db.sessions[k]; (db.revoked || (db.revoked = {}))[k] = now + cfg.absMs; save(); return null; }
     if (now - s.last > 60e3) { s.last = now; save(); }
-    const user = db.users[s.email]; if (!user || !eligible(s.email)) return null;
-    return { key: k, user };
+    if (!eligible(s.email)) return null;
+    let user = db.users[s.email];
+    if (!user) {
+      const r = roster.map.get(s.email), admin = isAdmin(s.email);
+      user = db.users[s.email] = { email: s.email, name: String(ADMIN_NAMES[s.email] || (r ? r.name : s.email.split('@')[0])).slice(0, 80), created: now, room: r ? r.room : undefined, role: admin ? (t.role === 'admin' || t.role === 'student' ? t.role : null) : 'student' };
+      save();
+    }
+    return { key: k, user, token: t };
   }
   function need(req) { const s = session(req); if (!s) throw new HttpErr(401, 'Please sign in.'); return s; }
   function needAdmin(req) { const s = need(req); if (!isAdmin(s.user.email)) throw new HttpErr(403, 'Administrators only.'); return s; }
@@ -183,7 +209,7 @@ function createApp(opts = {}) {
     u.name = String(ADMIN_NAMES[email] || (r ? r.name : name || u.name || email.split('@')[0])).slice(0, 80); u.lastLogin = Date.now();
     if (r) u.room = r.room;                                                                    // the official allocation always wins over anything stored earlier
     if (isAdmin(email)) u.role = u.role === 'admin' ? 'admin' : null; else u.role = 'student';
-    newSession(req, res, email); return u;
+    newSession(req, res, email, u.role); return u;
   }
 
   /* ---------- publish validation ---------- */
@@ -251,13 +277,13 @@ function createApp(opts = {}) {
       return send(req, res, 200, { user: userView(login(req, res, b.email, b.name)) });
     }
     if (p === '/api/auth/logout') {
-      only('POST'); const id = cookieOf(req, 'tw_sid'); if (id) { delete db.sessions[sha(id)]; save(); } clearCookie(req, res); return send(req, res, 200, { ok: true });
+      only('POST'); const t = readToken(cookieOf(req, 'tw_sid')); if (t) { delete db.sessions[sha(t.id)]; (db.revoked || (db.revoked = {}))[sha(t.id)] = Date.now() + cfg.absMs; for (const k of Object.keys(db.revoked)) if (db.revoked[k] < Date.now()) delete db.revoked[k]; save(); } clearCookie(req, res); return send(req, res, 200, { ok: true });
     }
     if (p === '/api/me') { only('GET'); return send(req, res, 200, { user: userView(need(req).user) }); }
     if (p === '/api/role') {
       only('POST'); const s = need(req), b = await readJson(req);
       if (!(isAdmin(s.user.email) ? ['admin', 'student'] : ['student']).includes(b.role)) throw new HttpErr(403, 'That role is not available for this account.');
-      s.user.role = b.role; save(); return send(req, res, 200, { user: userView(s.user) });
+      s.user.role = b.role; save(); setSessionCookie(req, res, makeToken(s.token.id, s.user.email, s.token.created, b.role)); return send(req, res, 200, { user: userView(s.user) });
     }
     if (p === '/api/student/room') {
       only('POST'); const s = needStudent(req), b = await readJson(req), blk = blockOf(b.room);
@@ -292,7 +318,9 @@ function createApp(opts = {}) {
       only('POST'); const b = await readJson(req), room = typeof b.room === 'string' ? b.room.trim().toUpperCase() : '', note = String(b.note || '').trim().slice(0, 300);
       if (!blockOf(room)) throw new HttpErr(400, 'Enter a room number from Hostel A, like 755.');
       if (db.issues.length >= 5000) db.issues.shift();
-      const it = { id: crypto.randomBytes(6).toString('hex'), room, note, by: s.user.email, at: Date.now() }; db.issues.push(it); save(); return send(req, res, 201, { issue: it });
+      const it = { id: crypto.randomBytes(6).toString('hex'), room, note, by: s.user.email, at: Date.now() }; db.issues.push(it); save();
+      notifier.mailIssue(it, `${s.user.name} (${s.user.email})`, ISSUE_TO).catch(e => console.error('issue mail:', e && e.message));
+      return send(req, res, 201, { issue: it });
     }
     if (p === '/api/admin/floormap/status') { needAdmin(req); only('GET'); const f = db.floormap; return send(req, res, 200, { uploaded: !!f, at: f && f.at, by: f && f.by, size: f && f.size, mime: f && f.mime }); }
     if (p === '/api/admin/floormap') {

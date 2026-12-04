@@ -17,7 +17,7 @@ Students see only their own block of 8 rooms: electricity used, wastage, potenti
 Administrators get Overview, Wi-Fi, Savings, Floors, Alerts and Reports.
 
 - Savings: it opens with random sample data so the page is never empty. Add one Wi-Fi occupancy file and one electricity bill, press Process data (it stays grey until both are in), check the results, and press Publish to students. Each box takes one file and a new file replaces the old one. A bill with one row per block per day (Date, Block, Room_Count, Units_Consumed_kWh) gives the daily hostel total and the Normal, Watch and Repeat offender labels from the same file. The page lists every block with its rooms and status, and offers the block table and the over-limit days as CSV.
-- Floors: inspect a floor, report an issue, open the routes sheet and the hostel layout image.
+- Floors: inspect a floor, report a room or block (the report is also emailed to the administrators) and see the hostel layout image.
 - Alerts: acknowledge and resolve.
 - Wi-Fi: a monitor for every room.
 
@@ -79,7 +79,7 @@ The Render free plan sleeps when idle, and a sleeping server cannot run its own 
 - Passwords are stored only as scrypt hashes in `server/roster/hostelA-roster.csv`. Five wrong passwords lock the account for 15 minutes.
 - `node tools/make_credentials.js <file.csv>` gives each roster row a random password, writes the hashes into the roster and the plain passwords (with the roll numbers) into a separate file. Keep that file out of git and outside this folder.
 - Sessions use an HttpOnly, SameSite=Strict cookie, expire after 2 hours idle, and changing requests need an `X-Twinergy` header and a matching Origin. Sign-in is rate limited and there is a strict Content-Security-Policy.
-- The hostel layout image is `assets/hostel_floor_layout_sharp.png`. The Floors tab and the routes sheet open it with zoom.
+- The hostel layout image is `assets/hostel_floor_layout_sharp.png`. The Floors tab shows it with zoom.
 - Publishing sends the server only per-block daily figures, each block's status and the latest room occupancy. Students never receive occupancy for other rooms.
 
 ## Data files

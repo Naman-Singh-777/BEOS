@@ -283,3 +283,30 @@ test('production mode: no dev login, Secure cookies; dev mode works only off pro
   t = await boot({ devLogin: true });
   try { const r = await t.call('POST', '/api/auth/dev', { body: { email: ADMIN, name: 'Dev' } }); assert.equal(r.s, 200); assert.equal(r.j.user.allowedRole, 'admin'); } finally { await t.close(); }
 });
+
+test('a restart that wipes the data folder does not sign anyone out; logout still does', async () => {
+  const env = { SESSION_SECRET: 'x'.repeat(40) };
+  let t = await boot({ env }), jar, room;
+  try {
+    jar = await t.as(t.rostered('keep@thapar.edu', '212'));
+    const adm = await t.admin(); room = adm.c; assert.equal((await t.call('GET', '/api/me', { jar })).j.user.room, '212');
+  } finally { await t.close(); }
+  t = await boot({ env });                                                                           // new empty data folder, same secret
+  try {
+    const me = await t.call('GET', '/api/me', { jar: { c: jar.c } }); assert.equal(me.s, 401, 'the roster is gone too, so an unknown address stays out');
+    t.rostered('keep@thapar.edu', '212'); const ok = await t.call('GET', '/api/me', { jar: { c: jar.c } }); assert.equal(ok.s, 200); assert.equal(ok.j.user.room, '212'); assert.equal(ok.j.user.role, 'student');
+    const adm = { c: room }; const a = await t.call('GET', '/api/me', { jar: adm }); assert.equal(a.s, 200); assert.equal(a.j.user.role, 'admin', 'the admin role survives too');
+    const tamper = { c: jar.c.slice(0, -3) + 'abc' }; assert.equal((await t.call('GET', '/api/me', { jar: tamper })).s, 401, 'a changed cookie is refused');
+    await t.call('POST', '/api/auth/logout', { jar: ok.s ? { c: jar.c } : jar }); assert.equal((await t.call('GET', '/api/me', { jar: { c: jar.c } })).s, 401, 'logout ends the session for good');
+  } finally { await t.close(); }
+});
+
+test('a room or block report is emailed to the two administrators', async () => {
+  const sent = []; const t = await boot({ sendMail: async m => { sent.push(m); return 'id'; } });
+  try {
+    const adm = await t.admin(), r = await t.call('POST', '/api/admin/issues', { jar: adm, body: { room: '755', note: 'AC running' } }); assert.equal(r.s, 201);
+    await new Promise(x => setTimeout(x, 100));
+    assert.deepEqual(sent.map(m => m.to).sort(), ['nsingh1_be23@thapar.edu', 'wifi.administrator@gmail.com']);
+    assert.match(sent[0].text, /755/); assert.match(sent[0].text, /AC running/);
+  } finally { await t.close(); }
+});

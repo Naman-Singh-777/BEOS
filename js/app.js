@@ -21,7 +21,15 @@ window.App = (function () {
     }
     return { overview: V.overview, alerts: V.alerts, reports: V.reports }[tab]();
   }
-  const ensureFoot = b => { if (b && !b.querySelector(':scope > .sitefoot')) b.insertAdjacentHTML('beforeend', V.sitefoot(false)); };
+  const ensureFoot = b => { if (b && !b.querySelector(':scope > .sitefoot')) b.insertAdjacentHTML('beforeend', V.sitefoot(false)); fitFoot(); };
+  /* keeps the footer at the very bottom of the page when the content is shorter than the screen */
+  function fitFoot() {
+    const b = document.getElementById('body'), f = b && b.querySelector(':scope > .sitefoot'); if (!f) return;
+    const cs = getComputedStyle(b), m = parseFloat(getComputedStyle(f).paddingTop) || 0, bottom = f.getBoundingClientRect().bottom - b.getBoundingClientRect().top + b.scrollTop;
+    const free = b.clientHeight - (bottom + (parseFloat(cs.paddingBottom) || 0)); const next = Math.max(10, Math.round(m + free));
+    if (Math.abs(next - m) > 1) f.style.paddingTop = next + 'px';
+  }
+  setInterval(fitFoot, 500); window.addEventListener('resize', fitFoot);
   function unmountTabs() { window.Wifi.unmount(); window.Energy.unmount(); window.Floors.unmount(); }
   function render(force) {
     const st = S.get(), dark = st.theme === 'dark';
@@ -140,7 +148,7 @@ window.App = (function () {
     $('fl-day').onchange = e => { d = e.target.value; draw(); }; $('fl-per').onchange = e => { p = +e.target.value; draw(); };
   }
   function reportSheet() {
-    openSheet(`<h2>${I('camera', 21)}Report Issue</h2><p class="lead">Flag a room where lights, fans or an AC are running with nobody inside. It is saved on the server and appears in Alerts.</p>
+    openSheet(`<h2>${I('camera', 21)}Report Room/Block</h2><p class="lead">Flag a room where lights, fans or an AC are running with nobody inside. It is saved on the server and appears in Alerts.</p>
       <label class="fl" for="ri-room">Room</label><input class="field" id="ri-room" inputmode="numeric" maxlength="3" placeholder="755" autocomplete="off">
       <label class="fl" for="ri-note">Note (optional)</label><textarea class="field" id="ri-note" maxlength="300" placeholder="AC running, lights off, door locked"></textarea>
       <div id="ri-err"></div><div class="btnrow"><button class="btn block" id="ri-go">${I('send', 16)}Submit report</button></div>`);
@@ -154,14 +162,7 @@ window.App = (function () {
       } catch (e) { $('ri-err').innerHTML = `<div class="err" role="alert">${V.esc(e.message)}</div>`; b.disabled = false; }
     };
   }
-  function routesSheet() {
-    const act = S.q.active().slice().sort((a, b) => C.FLOORS.indexOf(a.floor) - C.FLOORS.indexOf(b.floor) || (a.room < b.room ? -1 : 1));
-    openSheet(`<h2>${I('route', 21)}Routes & Floor Map</h2><p class="lead">${act.length ? 'Stops ordered from the ground floor up, so you only climb once.' : 'No stops. All rooms clear.'}</p>
-      ${act.map((a, i) => `<div class="stepn"><span class="no">${i + 1}</span><span><b>${V.esc(a.room)}</b><small>${V.esc(a.floor)}</small></span></div>`).join('')}
-      <div class="lbl" style="font-size:15px;margin:14px 0 6px">Hostel floor map</div><div id="mapv">${I('map', 18)} Loading the map…</div>`);
-    window.Floors.viewer($('mapv'));
-  }
-  function sheetFor(q) { ({ inspect: inspectSheet, report: reportSheet, routes: routesSheet })[q](); }
+  function sheetFor(q) { ({ inspect: inspectSheet, report: reportSheet })[q](); }
   function settingsSheet() {
     const st = S.get(), dark = st.theme === 'dark';
     openSheet(`<h2>${I('settings', 21)}Settings</h2><p class="lead">Twinergy v1.0.0</p>

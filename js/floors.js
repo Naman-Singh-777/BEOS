@@ -1,4 +1,4 @@
-/* Admin "Floors" tab: Inspect Floor, Report Issue, Routes & Floor Map, the hostel layout and the issue log. */
+/* Admin "Floors" tab: Inspect Floor, Report Room/Block, the hostel layout and the list of reported rooms. */
 window.Floors = (function () {
   const I = window.icon, V = window.V, Api = window.Api;
   const esc = V.esc;
@@ -9,13 +9,13 @@ window.Floors = (function () {
   const mapHtml = z => `<div class="zoomb"><button class="btn sm ghost" data-z="-" aria-label="Zoom out">−</button><span class="z-l">${z}%</span><button class="btn sm ghost" data-z="+" aria-label="Zoom in">+</button><button class="btn sm ghost" data-z="0">Reset</button></div>
     <div class="mapv" tabindex="0" aria-label="Hostel layout, scroll to pan"><img class="z-img" alt="Hostel layout" src="${LAYOUT}" draggable="false" style="width:${z}%"></div>`;
   const zoomTo = (z, d) => Math.min(500, Math.max(50, d === '+' ? z + 25 : d === '-' ? z - 25 : 100));
-  function mapCard() { return `<div class="card glass"><h3>${I('map', 19)}Hostel layout</h3><p class="d">The hostel floor layout. Use the buttons to zoom and scroll to move around.</p>${mapHtml(zoom)}</div>`; }
+  function mapCard() { return `<div class="card glass"><h3>${I('map', 19)}Hostel layout</h3><p class="d">The hostel floor layout. Hostel layout is the same across all floors for Hostel A, D, O, PG, PG-2 and Q. Use the buttons to zoom and scroll to move around.</p>${mapHtml(zoom)}</div>`; }
   function issueCard() {
     const l = issues.list;
-    return `<div class="card glass"><h3>${I('camera', 19)}Reported issues</h3>${issues.err ? `<div class="err" role="alert">${esc(issues.err)}</div>` : l === null ? '<p class="note">Loading…</p>' : l.length ? l.map(x => `<div class="isu"><b>${esc(x.room)}</b><span>${esc(x.note || V.MSG)}</span><small>${esc(when(x.at))} · ${esc(x.by)}</small></div>`).join('') : '<p class="note">No issues reported yet. Use <b>Report Issue</b> above.</p>'}</div>`;
+    return `<div class="card glass"><h3>${I('camera', 19)}Rooms reported</h3>${issues.err ? `<div class="err" role="alert">${esc(issues.err)}</div>` : l === null ? '<p class="note">Loading…</p>' : l.length ? l.map(x => `<div class="isu"><b>${esc(x.room)}</b><span>${esc(x.note || V.MSG)}</span><small>${esc(when(x.at))} · ${esc(x.by)}</small></div>`).join('') : '<p class="note">No rooms reported yet. Use <b>Report Room/Block</b> above.</p>'}</div>`;
   }
   function page() {
-    return `<div class="qa3"><button data-act="qa" data-q="inspect">${I('eye', 18)}Inspect Floor</button><button data-act="qa" data-q="report">${I('camera', 18)}Report Issue</button><button data-act="qa" data-q="routes">${I('route', 18)}Routes & Floor Map</button></div>${mapCard()}${issueCard()}`;
+    return `<div class="qa3"><button data-act="qa" data-q="inspect">${I('eye', 18)}Inspect Floor</button><button data-act="qa" data-q="report">${I('camera', 18)}Report Room/Block</button></div>${mapCard()}${issueCard()}`;
   }
   function draw() { if (root) root.innerHTML = page(); }
   async function loadAll() {
@@ -26,7 +26,7 @@ window.Floors = (function () {
     const z = e.target.closest('[data-z]'); if (z) { zoom = zoomTo(zoom, z.dataset.z); draw(); }
   }
 
-  /* zoomable, view-only layout inside the Routes sheet */
+  /* zoomable, view-only layout in the Floors tab */
   function viewer(el) {
     let z = 100; el.innerHTML = mapHtml(z);
     el.onclick = e => { const b = e.target.closest('[data-z]'); if (!b) return; z = zoomTo(z, b.dataset.z); el.querySelector('.z-img').style.width = z + '%'; el.querySelector('.z-l').textContent = z + '%'; };

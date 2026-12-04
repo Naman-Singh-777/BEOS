@@ -48,7 +48,7 @@ try:
             check(f'{tag}: admin tabs have Floors + Alerts, no Guard', 'floors' in tabs and 'alerts' in tabs and 'guard' not in a.inner_text('body').lower())
             a.click('[data-act=tab][data-tab=floors]'); a.wait_for_timeout(600)
             body = a.inner_text('body')
-            check(f'{tag}: Floors tab has Inspect Floor, Report Issue, Routes & Floor Map', all(x in body for x in ['Inspect Floor', 'Report Issue', 'Routes & Floor Map']))
+            check(f'{tag}: Floors tab has Inspect Floor and Report Room/Block, no routes', all(x in body for x in ['Inspect Floor', 'Report Room/Block', 'Rooms reported']) and 'Routes' not in body)
             a.click('[data-act=tab][data-tab=alerts]'); a.wait_for_timeout(600)
             check(f'{tag}: alerts have Acknowledge/Resolve', 'Acknowledge' in a.inner_text('body') and 'Resolve' in a.inner_text('body'))
             tops = a.evaluate("()=>{const c=[...document.querySelectorAll('.al')].slice(0,6).map(e=>e.getBoundingClientRect());let ok=true;for(let i=0;i<c.length;i++)for(let j=i+1;j<c.length;j++){const x=c[i],y=c[j];if(x.left<y.right-1&&y.left<x.right-1&&x.top<y.bottom-1&&y.top<x.bottom-1)ok=false}return ok}")

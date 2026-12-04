@@ -164,6 +164,15 @@ function createNotifier(o) {
     running = prior.catch(() => {}).then(() => execute([], false, true)).finally(() => { running = null; });
     return running;
   }
+  /** a room or block report from the Floors page goes to the people who handle it; one message each, never held back by the student allowlist */
+  async function mailIssue(it, by, to) {
+    if (!sendMail) return { sent: 0 };
+    const when = `${nice(istDate(it.at, tz))}, ${String(local(it.at, tz).getUTCHours()).padStart(2, '0')}:${String(local(it.at, tz).getUTCMinutes()).padStart(2, '0')}`;
+    const lines = [`Room or block: ${it.room}`, `Note: ${it.note || 'No note added.'}`, `Reported by: ${by}`, `Time: ${when} India time`];
+    const subject = `Twinergy: report for ${it.room}`, text = lines.join('\n') + '\n\n' + SIGN, html = `<div style="font-family:Arial,sans-serif;font-size:15px;color:#1f2937">${lines.map(l => `<p style="margin:0 0 6px">${esc(l)}</p>`).join('')}<p style="margin:14px 0 0;color:#6b7280">Twinergy<br>CoE | DSAI, Thapar Institute</p></div>`;
+    let sent = 0; for (const addr of [...new Set(to.map(a => a.toLowerCase()))]) { try { await sendMail({ to: addr, subject, text, html, key: 'issue|' + it.id + '|' + addr }); sent++; } catch (e) { console.error('issue mail:', e && e.message); } }
+    return { sent };
+  }
   const tick = () => run({});
   function status(email) {
     const pub = o.db().published, L = log(), rcs = pub ? recipients(pub, o.roster().map, o.blockOf) : [];
@@ -172,7 +181,7 @@ function createNotifier(o) {
     if (email) { const rc = rcs.find(r => r.email === String(email).trim().toLowerCase()); out.preview = rc ? Object.assign({ kind: rc.kind, slots: (SLOTS_BY_KIND[rc.kind] || []).map(i => out.slots[i]) }, compose(rc, pub)) : null; }
     return out;
   }
-  return { run, tick, onPublish, status, idle: () => running || Promise.resolve(), dueSlots: t => dueSlots(t == null ? now() : t, tz) };
+  return { run, tick, onPublish, mailIssue, status, idle: () => running || Promise.resolve(), dueSlots: t => dueSlots(t == null ? now() : t, tz) };
 }
 
 module.exports = { createNotifier, compose, recipients, kindOf, dueSlots, istDate, SLOT_HOURS, SLOTS_BY_KIND, EMPTY_BELOW, SAVE_LINE, resendSender, gmailSender, mimeMessage };
